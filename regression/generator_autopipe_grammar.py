@@ -18,6 +18,8 @@ CASES = [
     dict(id='mac32-nangate45', case='mac32', platform='nangate45', period=1500, profile='mac32'),
     dict(id='add512-asap7', case='add512', platform='asap7', period=1000, profile='add512'),
     dict(id='add512-nangate45', case='add512', platform='nangate45', period=1000, profile='add512'),
+    dict(id='mul128-asap7', case='mul128', platform='asap7', period=1200, profile='mul128'),
+    dict(id='mul128-nangate45', case='mul128', platform='nangate45', period=1100, profile='mul128'),
     dict(id='generic-mac32', case='mac32', platform='asap7', period=1200),
     dict(id='custom-mul24', case='mac32', platform='asap7', period=1200, mul='24', add='0'),
     dict(id='mixed-mul-widths', case='mac32', platform='asap7', period=1200, mul='16,64', add='0'),
@@ -76,8 +78,11 @@ def check(spec, base, baselines):
         '--platform', spec['platform'], '--latency', report['L'], '--period-ps', spec['period'],
         '--out', python, *flags], folder / 'python.log')
     selected_python = read(python / 'selection.json')
+    model_id = hashlib.sha256((ROOT / 'vullib/models/autopipe/manifest.json').read_bytes()).hexdigest()
     pool_vul = read(Path(report['selection']).parent / 'candidate-pool.json')
     pool_python = read(python / 'candidate-pool.json')
+    assert all(item['model_manifest_sha256'] == model_id
+               for item in (report, selected_vul, selected_python, pool_vul, pool_python))
     assert pool_vul['grammar'] == pool_python['grammar']
     assert pool_vul['ineligible_structures'] == pool_python['ineligible_structures']
     if spec['id'] == 'mixed-mul-widths':
@@ -87,11 +92,14 @@ def check(spec, base, baselines):
     for i in range(len(pool_vul['candidates'])):
         trace = Path('scores') / f'{i:03d}.json.gz'
         with gzip.open(Path(report['selection']).parent / trace) as a, gzip.open(python / trace) as b:
-            assert json.load(a) == json.load(b), (spec['id'], trace)
+            left, right = json.load(a), json.load(b)
+            assert left == right and left['model_manifest_sha256'] == model_id, (spec['id'], trace)
     assert selected_vul['rtl_sha256'] == selected_python['rtl_sha256']
     assert selected_vul['prediction'] == selected_python['prediction']
     assert selected_vul['selected_candidate']['placement'] == selected_python['selected_candidate']['placement']
     assert selected_vul['search_grammar'] == selected_python['search_grammar']
+    if spec['case'] == 'mul128':
+        assert any(len(read(Path(r['folder']) / 'owners.json')['G_regions']) >= 2 for r in pool_vul['candidates'])
     simulation_time = command([vul / 'run.sh'], folder / 'simulation.log')
     assert f"AUTOPIPE {spec['case'].upper()} PASS" in (folder / 'simulation.log').read_text()
     row = dict(**spec, L=report['L'], candidate_count=selected_vul['candidate_count'],

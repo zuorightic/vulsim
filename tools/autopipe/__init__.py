@@ -1,1 +1,1 @@
-"""Portable frozen-v10 arithmetic selection and RTL generation."""
+"""Model-guided arithmetic selection and RTL generation."""

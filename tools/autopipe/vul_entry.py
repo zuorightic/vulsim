@@ -24,7 +24,18 @@ def embedded_core(selection, request):
     if not re.fullmatch(r'[A-Za-z_]\w*', prefix):
         raise ValueError('invalid VUL pipeline module name')
     rename = {name: prefix + '__' + name for name in names if name != 'Workload'}
-    definitions = '\n\n'.join(m[0] for m in modules if m[1] != 'Workload')
+    embedded = []
+    for module in modules:
+        if module[1] == 'Workload':
+            continue
+        definition = module[0]
+        if module[1].endswith('_reduce'):
+            # RTLzz computes only the demanded low columns. The original wire
+            # assignment resizes the unsigned sum to the declared output port.
+            # Spell out that conversion in VUL's width-checked top-level RTL.
+            definition = re.sub(r'(?m)^assign y=sum;$', "assign y=$bits(y)'(sum);", definition)
+        embedded.append(definition)
+    definitions = '\n\n'.join(embedded)
     pattern = r'\b(?:' + '|'.join(re.escape(n) for n in sorted(rename, key=len, reverse=True)) + r')\b'
     definitions = re.sub(pattern, lambda m: rename[m[0]], definitions) + '\n'
     bindings = request['bindings']
@@ -98,6 +109,7 @@ def select(request_file):
                  f"{selection['prediction']['critical_required_ps']:.3f} ps, area "
                  f"{selection['prediction']['total_area_um2']:.3f} um^2; report {output / 'result.json'}"),
         selection=str(output / 'search/selection.json'),
+        model_manifest_sha256=selection['model_manifest_sha256'], numerical_model=selection['numerical_model'],
         prediction=selection['prediction'], output_reset_values=resets,
         prediction_scope='PIPELINE kernel with boundary registers; excludes other VUL logic',
         VUL_boundary_registers_reused=True, additional_register_cycles=0,

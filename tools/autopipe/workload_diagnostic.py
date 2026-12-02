@@ -247,9 +247,12 @@ def control_query(s,kind,stage,*,port_bits=None):
     return s_features(f)
 
 
-def state_price(bundle,projection,comb_area):
+def state_price(bundle,projection,comb_area,*,direct_areas=None):
     area={};models=bundle['S']['area_models'];valid=bundle['S']['valid_bit_area_um2']
     for name,f in projection['owners'].items():
+        if direct_areas is not None and name in direct_areas:
+            area[name]=direct_areas[name]
+            continue
         model=models[name]
         value=sum(f[n]*c for n,c in zip(model['features'],model['coefficients'],strict=True))
         if 'valid_bits' in model['features'] and model['coefficients'][model['features'].index('valid_bits')]==0:
@@ -361,7 +364,11 @@ def evaluate(graph,view,state,owners,prices,*,static_cal=False,owner_queries=Non
         if slot['valid'] or not slot['variable_bits']:continue
         i=slot['origin'];capture=slot['stage']-1
         stages[capture]=max(stages[capture],arrival(i) if placement[i]==capture else 0.)
-    projection=state_projection(graph,state,L,target);S=state_price(bundle,projection,sum(area.values()))
+    projection=state_projection(graph,state,L,target)
+    if hasattr(prices, 'state_areas'):
+        S=state_price(bundle,projection,sum(area.values()),direct_areas=prices.state_areas(projection))
+    else:
+        S=state_price(bundle,projection,sum(area.values()))
     boundaries=bundle['S']['data_boundary_ps'];complete=[]
     for stage,d in enumerate(stages):
         boundary=boundaries['native_state->external_state'] if stage==L-1 else boundaries['input_service->native_state'] if stage==0 else boundaries['native_state->native_state']

@@ -200,7 +200,7 @@ cd rtlout
 
 当前模型包含 `asap7` 和 `nangate45` 两套工艺参数。这里的“后端”指用于计价的目标工艺；RTL 生成期间查询当前冻结参数，无需安装 OpenROAD、ORFS、Yosys 或 PDK。获取实际综合、布局布线后的面积和时序，需要将生成的 RTL 另行送入物理后端。
 
-**准备工具。** 以下命令均在仓库根目录执行，需要前述 LLVM/Clang 18、CMake 等构建依赖，以及 Python 3.10 或更新版本：
+**准备工具。** 在仓库根目录运行下列命令。自动模式需要前述 LLVM/Clang 18、CMake、Python 3.10 或更新版本，以及 NumPy。Ubuntu 可安装 `python3-numpy`。
 
 ```bash
 git submodule update --init --recursive

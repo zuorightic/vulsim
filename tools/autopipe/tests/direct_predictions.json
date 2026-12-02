@@ -1,0 +1,463 @@
+{
+  "oracle": "provisional-direct-op-prerepair-g-direct-s-20261202-v1",
+  "fixture_sha256": "c3a622a5380b57a9777345732e2560f1419e41fb12f9cd332c0500a5cb6e8c8b",
+  "expected": {
+    "asap7-mac32-L2-T950-D": {
+      "status": "diagnostic_complete",
+      "target_met": false,
+      "critical_required_ps": 959.6386493203685,
+      "violation_ps": 9.638649320368472,
+      "total_area_um2": 993.4456402488352,
+      "comb_area_um2": 636.9396938766815,
+      "stages": [
+        {
+          "stage": 0,
+          "comb_delay_ps": 587.5572571907537,
+          "boundary_ps": 231.42245500000013,
+          "required_ps": 868.9797121907538
+        },
+        {
+          "stage": 1,
+          "comb_delay_ps": 754.3218163203686,
+          "boundary_ps": 155.31683299999986,
+          "required_ps": 959.6386493203685
+        }
+      ],
+      "port_required_ps": 339.27806875000016,
+      "owners_count": 17,
+      "G_members_not_billed_separately": 16
+    },
+    "asap7-add512-L2-T700-D": {
+      "status": "diagnostic_complete",
+      "target_met": false,
+      "critical_required_ps": 1007.152538359817,
+      "violation_ps": 307.15253835981696,
+      "total_area_um2": 2334.6611003452326,
+      "comb_area_um2": 844.2925209757535,
+      "stages": [
+        {
+          "stage": 0,
+          "comb_delay_ps": 725.7300833598168,
+          "boundary_ps": 231.42245500000013,
+          "required_ps": 1007.152538359817
+        },
+        {
+          "stage": 1,
+          "comb_delay_ps": 0.0,
+          "boundary_ps": 155.31683299999986,
+          "required_ps": 205.31683299999986
+        }
+      ],
+      "port_required_ps": 339.27806875000016,
+      "owners_count": 1,
+      "G_members_not_billed_separately": 0
+    },
+    "asap7-mul128-L2-T1200-D": {
+      "status": "diagnostic_complete",
+      "target_met": false,
+      "critical_required_ps": 1223.0627048092515,
+      "violation_ps": 23.0627048092515,
+      "total_area_um2": 9968.424876137731,
+      "comb_area_um2": 8237.90323283141,
+      "stages": [
+        {
+          "stage": 0,
+          "comb_delay_ps": 800.4558583269459,
+          "boundary_ps": 231.42245500000013,
+          "required_ps": 1081.878313326946
+        },
+        {
+          "stage": 1,
+          "comb_delay_ps": 1017.7458718092516,
+          "boundary_ps": 155.31683299999986,
+          "required_ps": 1223.0627048092515
+        }
+      ],
+      "port_required_ps": 339.27806875000016,
+      "owners_count": 65,
+      "G_members_not_billed_separately": 63
+    },
+    "asap7-dot16-L4-T1700-D": {
+      "status": "diagnostic_complete",
+      "target_met": true,
+      "critical_required_ps": 1339.278726876201,
+      "violation_ps": 0.0,
+      "total_area_um2": 36496.974690187904,
+      "comb_area_um2": 30255.18461926083,
+      "stages": [
+        {
+          "stage": 0,
+          "comb_delay_ps": 1057.856271876201,
+          "boundary_ps": 231.42245500000013,
+          "required_ps": 1339.278726876201
+        },
+        {
+          "stage": 1,
+          "comb_delay_ps": 631.6244297698979,
+          "boundary_ps": 147.7647705000004,
+          "required_ps": 829.3892002698983
+        },
+        {
+          "stage": 2,
+          "comb_delay_ps": 872.4951221778739,
+          "boundary_ps": 147.7647705000004,
+          "required_ps": 1070.2598926778742
+        },
+        {
+          "stage": 3,
+          "comb_delay_ps": 578.4521523762121,
+          "boundary_ps": 155.31683299999986,
+          "required_ps": 783.768985376212
+        }
+      ],
+      "port_required_ps": 339.27806875000016,
+      "owners_count": 83,
+      "G_members_not_billed_separately": 62
+    },
+    "asap7-horner64-L4-T1900-D": {
+      "status": "diagnostic_complete",
+      "target_met": true,
+      "critical_required_ps": 1801.1449738474748,
+      "violation_ps": 0.0,
+      "total_area_um2": 4887.4576909987445,
+      "comb_area_um2": 3980.3520845468224,
+      "stages": [
+        {
+          "stage": 0,
+          "comb_delay_ps": 1519.7225188474747,
+          "boundary_ps": 231.42245500000013,
+          "required_ps": 1801.1449738474748
+        },
+        {
+          "stage": 1,
+          "comb_delay_ps": 1534.719842267436,
+          "boundary_ps": 147.7647705000004,
+          "required_ps": 1732.4846127674364
+        },
+        {
+          "stage": 2,
+          "comb_delay_ps": 1534.719842267436,
+          "boundary_ps": 147.7647705000004,
+          "required_ps": 1732.4846127674364
+        },
+        {
+          "stage": 3,
+          "comb_delay_ps": 1533.7618224243406,
+          "boundary_ps": 155.31683299999986,
+          "required_ps": 1739.0786554243405
+        }
+      ],
+      "port_required_ps": 339.27806875000016,
+      "owners_count": 16,
+      "G_members_not_billed_separately": 16
+    },
+    "asap7-barrett64-L4-T1800-D": {
+      "status": "diagnostic_complete",
+      "target_met": true,
+      "critical_required_ps": 1720.885934961448,
+      "violation_ps": 0.0,
+      "total_area_um2": 8113.026074158158,
+      "comb_area_um2": 7073.508329961234,
+      "stages": [
+        {
+          "stage": 0,
+          "comb_delay_ps": 1437.924226481424,
+          "boundary_ps": 231.42245500000013,
+          "required_ps": 1719.3466814814242
+        },
+        {
+          "stage": 1,
+          "comb_delay_ps": 1523.1211644614475,
+          "boundary_ps": 147.7647705000004,
+          "required_ps": 1720.885934961448
+        },
+        {
+          "stage": 2,
+          "comb_delay_ps": 1394.4350003903912,
+          "boundary_ps": 147.7647705000004,
+          "required_ps": 1592.1997708903916
+        },
+        {
+          "stage": 3,
+          "comb_delay_ps": 574.1947978352438,
+          "boundary_ps": 155.31683299999986,
+          "required_ps": 779.5116308352436
+        }
+      ],
+      "port_required_ps": 339.27806875000016,
+      "owners_count": 7,
+      "G_members_not_billed_separately": 0
+    },
+    "asap7-karatsuba256-L4-T2300-D": {
+      "status": "diagnostic_complete",
+      "target_met": false,
+      "critical_required_ps": 2565.649644351256,
+      "violation_ps": 265.64964435125603,
+      "total_area_um2": 28175.310930523756,
+      "comb_area_um2": 22403.41658024212,
+      "stages": [
+        {
+          "stage": 0,
+          "comb_delay_ps": 2284.227189351256,
+          "boundary_ps": 231.42245500000013,
+          "required_ps": 2565.649644351256
+        },
+        {
+          "stage": 1,
+          "comb_delay_ps": 1710.0265204219204,
+          "boundary_ps": 147.7647705000004,
+          "required_ps": 1907.7912909219208
+        },
+        {
+          "stage": 2,
+          "comb_delay_ps": 1442.7945379612997,
+          "boundary_ps": 147.7647705000004,
+          "required_ps": 1640.5593084613001
+        },
+        {
+          "stage": 3,
+          "comb_delay_ps": 1744.780271277379,
+          "boundary_ps": 155.31683299999986,
+          "required_ps": 1950.0971042773788
+        }
+      ],
+      "port_required_ps": 339.27806875000016,
+      "owners_count": 81,
+      "G_members_not_billed_separately": 2
+    },
+    "asap7-ntt8x64-L16-T800-D": {
+      "status": "diagnostic_complete",
+      "target_met": false,
+      "critical_required_ps": 1330.568993192238,
+      "violation_ps": 530.5689931922379,
+      "total_area_um2": 28107.90593897867,
+      "comb_area_um2": 19386.796215677747,
+      "stages": [
+        {
+          "stage": 0,
+          "comb_delay_ps": 469.74124094204734,
+          "boundary_ps": 231.42245500000013,
+          "required_ps": 751.1636959420475
+        },
+        {
+          "stage": 1,
+          "comb_delay_ps": 474.7543555332304,
+          "boundary_ps": 147.7647705000004,
+          "required_ps": 672.5191260332308
+        },
+        {
+          "stage": 2,
+          "comb_delay_ps": 462.9166794062302,
+          "boundary_ps": 147.7647705000004,
+          "required_ps": 691.2278758622218
+        },
+        {
+          "stage": 3,
+          "comb_delay_ps": 1130.0837144267919,
+          "boundary_ps": 147.7647705000004,
+          "required_ps": 1327.8484849267923
+        },
+        {
+          "stage": 4,
+          "comb_delay_ps": 1023.1709942213826,
+          "boundary_ps": 147.7647705000004,
+          "required_ps": 1220.9357647213828
+        },
+        {
+          "stage": 5,
+          "comb_delay_ps": 1130.0837144267919,
+          "boundary_ps": 147.7647705000004,
+          "required_ps": 1327.8484849267923
+        },
+        {
+          "stage": 6,
+          "comb_delay_ps": 1023.1709942213826,
+          "boundary_ps": 147.7647705000004,
+          "required_ps": 1220.9357647213828
+        },
+        {
+          "stage": 7,
+          "comb_delay_ps": 562.0931259459148,
+          "boundary_ps": 147.7647705000004,
+          "required_ps": 759.8578964459152
+        },
+        {
+          "stage": 8,
+          "comb_delay_ps": 447.54709729867034,
+          "boundary_ps": 147.7647705000004,
+          "required_ps": 673.0871133270894
+        },
+        {
+          "stage": 9,
+          "comb_delay_ps": 1062.8707278800478,
+          "boundary_ps": 147.7647705000004,
+          "required_ps": 1260.6354983800481
+        },
+        {
+          "stage": 10,
+          "comb_delay_ps": 1132.8042226922375,
+          "boundary_ps": 147.7647705000004,
+          "required_ps": 1330.568993192238
+        },
+        {
+          "stage": 11,
+          "comb_delay_ps": 1023.1709942213826,
+          "boundary_ps": 147.7647705000004,
+          "required_ps": 1220.9357647213828
+        },
+        {
+          "stage": 12,
+          "comb_delay_ps": 558.4285924768387,
+          "boundary_ps": 147.7647705000004,
+          "required_ps": 756.1933629768391
+        },
+        {
+          "stage": 13,
+          "comb_delay_ps": 447.54709729867034,
+          "boundary_ps": 147.7647705000004,
+          "required_ps": 678.471660981616
+        },
+        {
+          "stage": 14,
+          "comb_delay_ps": 474.7543555332304,
+          "boundary_ps": 147.7647705000004,
+          "required_ps": 672.5191260332308
+        },
+        {
+          "stage": 15,
+          "comb_delay_ps": 399.5046547031277,
+          "boundary_ps": 155.31683299999986,
+          "required_ps": 604.8214877031276
+        }
+      ],
+      "port_required_ps": 339.27806875000016,
+      "owners_count": 143,
+      "G_members_not_billed_separately": 0
+    },
+    "nangate45-mac32-L2-T1500-D": {
+      "status": "diagnostic_complete",
+      "target_met": false,
+      "critical_required_ps": 1523.1067233224094,
+      "violation_ps": 23.10672332240938,
+      "total_area_um2": 10959.86643893227,
+      "comb_area_um2": 7417.825804015636,
+      "stages": [
+        {
+          "stage": 0,
+          "comb_delay_ps": 1109.2377233224095,
+          "boundary_ps": 266.68525,
+          "required_ps": 1523.1067233224094
+        },
+        {
+          "stage": 1,
+          "comb_delay_ps": 831.9663201651052,
+          "boundary_ps": 177.02925000000022,
+          "required_ps": 1156.1793201651053
+        }
+      ],
+      "port_required_ps": 480.5403124999999,
+      "owners_count": 5,
+      "G_members_not_billed_separately": 4
+    },
+    "nangate45-add512-L2-T850-D": {
+      "status": "diagnostic_complete",
+      "target_met": false,
+      "critical_required_ps": 1209.7468182489697,
+      "violation_ps": 359.7468182489697,
+      "total_area_um2": 33902.98204279837,
+      "comb_area_um2": 13725.849619456692,
+      "stages": [
+        {
+          "stage": 0,
+          "comb_delay_ps": 795.8778182489698,
+          "boundary_ps": 266.68525,
+          "required_ps": 1209.7468182489697
+        },
+        {
+          "stage": 1,
+          "comb_delay_ps": 0.0,
+          "boundary_ps": 177.02925000000022,
+          "required_ps": 324.21300000000014
+        }
+      ],
+      "port_required_ps": 480.5403124999999,
+      "owners_count": 1,
+      "G_members_not_billed_separately": 0
+    },
+    "nangate45-mul128-L2-T1850-D": {
+      "status": "diagnostic_complete",
+      "target_met": false,
+      "critical_required_ps": 1867.247405086978,
+      "violation_ps": 17.247405086978006,
+      "total_area_um2": 118487.85231942867,
+      "comb_area_um2": 104500.72047037243,
+      "stages": [
+        {
+          "stage": 0,
+          "comb_delay_ps": 1453.378405086978,
+          "boundary_ps": 266.68525,
+          "required_ps": 1867.247405086978
+        },
+        {
+          "stage": 1,
+          "comb_delay_ps": 1470.5606500757458,
+          "boundary_ps": 177.02925000000022,
+          "required_ps": 1794.773650075746
+        }
+      ],
+      "port_required_ps": 480.5403124999999,
+      "owners_count": 17,
+      "G_members_not_billed_separately": 15
+    },
+    "asap7-mac32-L2-T950-C": {
+      "status": "diagnostic_complete",
+      "target_met": false,
+      "critical_required_ps": 979.4370184618252,
+      "violation_ps": 29.437018461825232,
+      "total_area_um2": 993.4456402488352,
+      "comb_area_um2": 636.9396938766815,
+      "stages": [
+        {
+          "stage": 0,
+          "comb_delay_ps": 587.5572571907537,
+          "boundary_ps": 231.42245500000013,
+          "required_ps": 868.9797121907538
+        },
+        {
+          "stage": 1,
+          "comb_delay_ps": 774.1201854618254,
+          "boundary_ps": 155.31683299999986,
+          "required_ps": 979.4370184618252
+        }
+      ],
+      "port_required_ps": 339.27806875000016,
+      "owners_count": 17,
+      "G_members_not_billed_separately": 16
+    },
+    "nangate45-add512-L2-T850-C": {
+      "status": "diagnostic_complete",
+      "target_met": false,
+      "critical_required_ps": 1211.3160714126318,
+      "violation_ps": 361.3160714126318,
+      "total_area_um2": 32631.68342878844,
+      "comb_area_um2": 12464.171355725384,
+      "stages": [
+        {
+          "stage": 0,
+          "comb_delay_ps": 797.4470714126318,
+          "boundary_ps": 266.68525,
+          "required_ps": 1211.3160714126318
+        },
+        {
+          "stage": 1,
+          "comb_delay_ps": 0.0,
+          "boundary_ps": 177.02925000000022,
+          "required_ps": 324.21300000000014
+        }
+      ],
+      "port_required_ps": 480.5403124999999,
+      "owners_count": 1,
+      "G_members_not_billed_separately": 0
+    }
+  }
+}

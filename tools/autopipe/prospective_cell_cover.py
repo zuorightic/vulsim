@@ -8,7 +8,8 @@ AREA = {'and2': .08748, 'and3': .08748, 'and4': .10206, 'and5': .11664,
         'aoi21': .11664, 'oai21': .11664}
 
 
-def cover(circuit, outputs, *, witnesses=False):
+def cover(circuit, outputs, *, witnesses=False, areas=None):
+    areas = AREA if areas is None else areas
     nodes = circuit.nodes
     live, users, pending = set(), {}, list(outputs)
     for n in outputs:
@@ -22,7 +23,7 @@ def cover(circuit, outputs, *, witnesses=False):
         for child in (a,) if kind == 'not' else (a, b):
             users.setdefault(child, []).append(n)
             pending.append(child)
-    primitive = {'and': AREA['and2'], 'or': AREA['or2'], 'xor': AREA['xor2'], 'not': AREA['not']}
+    primitive = {'and': areas['and2'], 'or': areas['or2'], 'xor': areas['xor2'], 'not': areas['not']}
     owned, chosen = set(), []
     for root in sorted(live, reverse=True):
         if root in owned:
@@ -60,7 +61,7 @@ def cover(circuit, outputs, *, witnesses=False):
         for name, members, leaves in candidates:
             if members & owned or any(any(user not in members for user in users[n]) for n in members if n != root):
                 continue
-            saving = math.fsum(primitive[nodes[n][0]] for n in members) - AREA[name]
+            saving = math.fsum(primitive[nodes[n][0]] for n in members) - areas[name]
             eligible.append((saving, len(members), name, members, leaves))
         _, _, name, members, leaves = max(eligible, key=lambda x: (x[0], x[1], x[2]))
         owned.update(members)
@@ -70,7 +71,7 @@ def cover(circuit, outputs, *, witnesses=False):
     depth = {}
     for cut in reversed(chosen):
         depth[cut['root']] = 1 + max((depth.get(n, 0) for n in cut['inputs']), default=0)
-    result = dict(area=math.fsum(AREA[c['cell']] for c in chosen), cells=float(len(chosen)),
+    result = dict(area=math.fsum(areas[c['cell']] for c in chosen), cells=float(len(chosen)),
                   depth=float(max((depth.get(n, 0) for n in outputs), default=0)),
                   wide_cells=float(sum(c['cell'] in ('and3', 'and4', 'and5', 'or3', 'or4', 'or5') for c in chosen)),
                   compound_cells=float(sum(c['cell'] in ('ao21', 'oa21', 'aoi21', 'oai21') for c in chosen)),

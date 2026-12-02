@@ -1,4 +1,5 @@
 """Load versioned inference resources without training or a physical backend."""
+from contextlib import contextmanager, nullcontext
 import hashlib
 import json
 from pathlib import Path
@@ -27,7 +28,7 @@ def sha(path):
 
 def verify_models():
     manifest = read(MODELS / 'manifest.json')
-    if manifest['schema'] != 'autopipe-frozen-v10-resources-v1':
+    if manifest['schema'] != 'autopipe-direct-structure-rc-v1':
         raise ValueError('unsupported model manifest')
     for relative, expected in manifest['files_sha256'].items():
         path = (MODELS / relative).resolve()
@@ -66,11 +67,54 @@ class Asap7Runtime:
         return optimize(graph, view, state, owners, self.prices, self.contract, **kwargs)
 
 
+class DirectRuntime:
+    """Score compiled owners with frozen direct prices and the existing budget search."""
+    def __init__(self, platform, engine, payload):
+        from .direct_structure import DirectPrices
+        self.engine = engine
+        self.contract = engine.contract
+        self.prices = DirectPrices(platform, engine.prices.bundle, payload)
+        # Nangate45 uses its own cells for ordinary Boolean logic.
+        self.context = getattr(engine.prices, 'context', nullcontext)
+
+    @contextmanager
+    def bound(self, graph, view, state, owners):
+        from .reduction_loads import bind_reduction_loads
+        if hasattr(self.engine, 'check'):
+            self.engine.check(owners)
+        if owners['profile_sha256'] != self.prices.profile_sha256:
+            raise ValueError('owner platform profile mismatch')
+        compiled = bind_reduction_loads(graph, view, state, owners)
+        with self.prices.compiled_regions(compiled) as bound, self.context():
+            yield bound
+
+    def evaluate(self, graph, view, state, owners, **kwargs):
+        with self.bound(graph, view, state, owners) as bound:
+            queries = kwargs.get('owner_queries')
+            if queries is not None:
+                overrides = dict(queries)
+                for region in bound['G_regions']:
+                    root = region['root']
+                    if root in overrides and 'compiled_load' not in overrides[root]:
+                        overrides[root] = dict(overrides[root], compiled_load=region['query']['compiled_load'])
+                kwargs['owner_queries'] = overrides
+            return workload_diagnostic.evaluate(graph, view, state, bound, self.prices, **kwargs)
+
+    def optimize(self, graph, view, state, owners, **kwargs):
+        from .workload_tight_equivalent import optimize
+        with self.bound(graph, view, state, owners) as bound:
+            result = optimize(graph, view, state, bound, self.prices, self.contract, **kwargs)
+            result['model_response_refitted'] = True
+            return result
+
+
 def runtime(platform):
     verify_models()
     if platform == 'asap7':
-        return Asap7Runtime()
-    if platform == 'nangate45':
+        engine = Asap7Runtime()
+    elif platform == 'nangate45':
         from .nangate45_pipeline_runtime import load_package
-        return load_package(MODELS / 'nangate45/package.json')
-    raise ValueError('supported models: asap7, nangate45')
+        engine = load_package(MODELS / 'nangate45/package.json')
+    else:
+        raise ValueError('supported models: asap7, nangate45')
+    return DirectRuntime(platform, engine, read(MODELS / platform / 'direct-structure.json'))

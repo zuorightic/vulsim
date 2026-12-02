@@ -1,4 +1,4 @@
-"""Prospective finite candidate search using the unchanged v10 cost functions."""
+"""Prospective finite candidate search using the installed process model."""
 import gzip
 import math
 from pathlib import Path
@@ -41,6 +41,8 @@ class Generation:
             raise ValueError('--check requires a bundled workload with an independent reference')
         self.binary, self.native_root = verified_build(args.build_dir)
         self.rt = runtime(args.platform)
+        manifest = MODELS / 'manifest.json'
+        self.model_identity = dict(model_manifest_sha256=sha(manifest), numerical_model=read(manifest)['numerical_model'])
         self.source_request = (EXAMPLES / args.workload / 'request.json' if args.workload else args.source_request).resolve()
         doc = read(self.source_request)
         source = Path(doc['source']['source'])
@@ -187,7 +189,7 @@ class Generation:
                 add(static_winner)
             else:
                 candidates = [static_winner]
-        write(self.out / 'candidate-pool.json', dict(policy='frozen-v10-finite-native-and-balanced-v1',
+        write(self.out / 'candidate-pool.json', dict(policy='finite-native-and-balanced-v1', **self.model_identity,
             grammar=self.grammar, search_grammar=self.search_grammar, candidates=candidates, candidate_PPA_calls=0,
             ineligible_structures=ineligible, exhaustive_global_search=False, R1_R5_enabled=False))
         if not seeds:
@@ -201,6 +203,7 @@ class Generation:
             graph, view, state, owners = self.metadata(row)
             if self.args.method == 'D':
                 result = self.rt.optimize(graph, view, state, owners)
+                result.update(self.model_identity)
                 prediction = result['prediction']
                 trace = self.out / 'scores' / f'{index:03d}.json.gz'
                 trace.parent.mkdir(exist_ok=True)
@@ -220,13 +223,13 @@ class Generation:
         row = winner['row']
         selected = self.out / (self.args.method + '.sv')
         shutil.copyfile(Path(row['folder']) / 'workload.sv', selected)
-        result = dict(schema='autopipe-frozen-v10-selection-v1', method=self.args.method, platform=self.args.platform,
+        result = dict(schema='autopipe-direct-structure-selection-v1', method=self.args.method, platform=self.args.platform,
             T_clk_ps=self.args.period_ps, L=self.args.latency, II=1, additional_input_service_cycles=1,
             selection_status='target_met' if winner['prediction']['target_met'] else 'target_unmet',
             rtl=str(selected), rtl_sha256=sha(selected), prediction=winner['prediction'],
             selected_candidate=row, search_grammar=self.search_grammar,
             complete_candidates=len(scored), candidate_count=len(candidates),
-            model_manifest_sha256=sha(MODELS / 'manifest.json'), model_refitted=False, R1_R5_enabled=False,
+            **self.model_identity, model_refitted=True, R1_R5_enabled=False,
             qualification='diagnostic_only', full_D_ready=False, backend_calls=0)
         write(self.out / 'selection.json', result)
         if self.args.check:

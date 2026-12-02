@@ -1,25 +1,18 @@
-# 当前模型资源
+# AutoPipe 模型资源
 
-本目录是当前模型的唯一发布资源入口，包含 ASAP7 与 Nangate45 工艺参数。后续扩展和优化从这些冻结文件开始，以资源清单及预测回归作为基线。
+正式入口使用 `manifest.json` 登记的发布候选。ASAP7 和 Nangate45 分别加载本工艺的 14 个直接结构响应，包括五族小算子的时延和面积、补测前扩展 G 的时延和面积、输入服务及外部输出捕获寄存器的面积。生成记录包含 `numerical_model` 和 `model_manifest_sha256`。[发布候选清单](manifest.json)
 
 | 资源 | 用途 |
 | --- | --- |
-| `asap7/response.json` | ASAP7 算术、G、S/shared、控制及完整诊断计价参数 |
-| `asap7/characterization.json` | 本体预算与等效采样周期的转换合同 |
-| `nangate45/package.json` | Nangate45 参数子包、profile、阶段和适用范围的绑定入口 |
-| `nangate45/arithmetic.json` | 算术与 G 响应；引用同目录树内已绑定的 ASAP7 参考函数 |
-| `nangate45/state-shared.json` | 本工艺状态、控制、shared 与实际边界 |
-| `nangate45/characterization.json`、`cell-cover.json` | 本工艺采样窗口和功能逻辑单元覆盖 |
-| `profiles/` | 目标工艺身份 |
-| `fixed_op_width_v1.json` | B/C 抽象静态权重；不是物理模型拟合结果 |
-| `workloads.json` | 登记的有限结构语法 |
-| `manifest.json` | 发布资源的字节哈希 |
+| `asap7/direct-structure.json`、`nangate45/direct-structure.json` | 两套工艺的直接预测系数、结构特征、训练均值与尺度、参数来源指纹 |
+| `asap7/response.json` | ASAP7 继承的内部状态、控制、shared、实际边界和功能计价参数，以及前一版响应身份 |
+| `asap7/characterization.json`、`nangate45/characterization.json` | 本体预算与等效采样周期的转换合同 |
+| `nangate45/package.json`、`arithmetic.json` | Nangate45 继承包的资源及参考函数身份。直接响应由本工艺的 `direct-structure.json` 提供 |
+| `nangate45/state-shared.json`、`cell-cover.json` | Nangate45 的状态、控制、shared、实际边界及合法功能单元覆盖 |
+| `profiles/` | 目标工艺与测量流程身份 |
+| `fixed_op_width_v1.json`、`workloads.json` | B/C 的静态权重和登记的结构搜索语法 |
+| `manifest.json` | 模型名称、资源 SHA-256、替换范围及精度资格 |
 
-本目录各项共同构成当前模型；参考函数和带历史编号的内部字段不是可删除的旧版本回退。schema、来源与哈希用于兼容和追溯，文档名称统一为当前模型，机器身份保持。
+每个 G 的归约项、下游引脚接线和捕获寄存器来自当前候选的编译图、流水位置和状态记录。发布候选可在编译时直接为支持范围内的新形状求值。S 两项直接面积使用整机请求周期，小算子和 G 在 D 搜索中使用局部等效周期。诊断资格、完整 D 的家族覆盖和已知反例见[模型说明](../../../doc/mission/models.md)。
 
-当前参数保留诊断资格、适用域和外推限制。资源用于离线预测，不包含 PDK，也不代替实际物理时序分析。修改参数需要配套更新合同、发布清单和验证，不能通过绕过校验替换文件。
-
-- [生成与测试](../../../doc/autopipe.md)
-- [各类模型的拟合与调用](../../../doc/mission/models.md)
-- [当前实现](../../../doc/mission/implementation.md)
-- [注意事项](../../../doc/mission/pitfalls.md)
+在仓库根目录运行 `python3 -B -m tools.autopipe check-models` 核对资源。构建收据、候选池及 D 评分记录绑定模型清单。升级模型后按新清单执行构建和回归。[生成与测试](../../../doc/autopipe.md) · [实现说明](../../../doc/mission/implementation.md)

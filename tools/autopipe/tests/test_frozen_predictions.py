@@ -1,4 +1,4 @@
-"""Saved pre-migration predictions exercise both process models and the owner DAG."""
+"""Compiled fixture graphs and independent release-candidate predictions for both processes."""
 import gzip
 import json
 import math
@@ -68,6 +68,9 @@ class FrozenPredictionTests(unittest.TestCase):
         data = json.loads(gzip.decompress(Path(__file__).with_name('frozen_predictions.json.gz').read_bytes()))
         self.assertEqual(data['schema'], 'frozen-v10-prediction-regression-v1')
         self.assertEqual(len(data['fixtures']), 13)
+        oracle = resources.read(Path(__file__).with_name('direct_predictions.json'))
+        self.assertEqual(oracle['fixture_sha256'], resources.sha(Path(__file__).with_name('frozen_predictions.json.gz')))
+        self.assertEqual(set(oracle['expected']), {f['id'] for f in data['fixtures']})
         for fixture in data['fixtures']:
             with self.subTest(candidate=fixture['id']):
                 model = runtime(fixture['platform'])
@@ -80,7 +83,7 @@ class FrozenPredictionTests(unittest.TestCase):
                      patch('io.open', side_effect=AssertionError('online pathlib read')), \
                      patch('subprocess.Popen', side_effect=AssertionError('online backend call')):
                     actual = model.evaluate(graph, fixture['view'], fixture['state'], fixture['owners'], **kwargs)
-                self.compare(fixture['expected'], actual)
+                self.compare(oracle['expected'][fixture['id']], actual)
                 Graph.origins.cache_clear()
                 Graph.roots.cache_clear()
 
@@ -104,10 +107,27 @@ class FrozenPredictionTests(unittest.TestCase):
             shutil.copytree(resources.MODELS, folder)
             with patch.object(resources, 'MODELS', folder):
                 resources.verify_models()
-                path = folder / 'asap7/response.json'
-                path.write_bytes(path.read_bytes() + b' ')
-                with self.assertRaisesRegex(ValueError, 'frozen model resource changed'):
-                    resources.verify_models()
+                for name in ('asap7/response.json', 'asap7/direct-structure.json',
+                             'nangate45/direct-structure.json'):
+                    with self.subTest(file=name):
+                        path = folder / name
+                        original = path.read_bytes()
+                        path.write_bytes(original + b' ')
+                        with self.assertRaisesRegex(ValueError, 'frozen model resource changed'):
+                            resources.verify_models()
+                        path.write_bytes(original)
+
+    def test_equivalent_period_on_nearly_tied_karatsuba_proposals(self):
+        # Two proposals differ by one float64 ULP. Choosing the other branch
+        # changes a real owner's equivalent period by more than 16 ps.
+        case = json.loads(gzip.decompress(Path(__file__).with_name('karatsuba_budget.json.gz').read_bytes()))
+        model = runtime('asap7')
+        result = model.optimize(Graph(case['graph']), dict(placement=case['placement']), case['state'], case['owners'])
+        expected = case['response']
+        self.assertEqual(result['best_variant_id'], expected['best'])
+        phase, variant = map(int, result['best_variant_id'].split(':'))
+        query = result['trace'][phase]['variants'][variant]['actual_queries'][expected['root']]
+        self.assertAlmostEqual(query['flow_context']['target_period_ps'], expected['period_ps'], places=7)
 
     def test_reduction_geometry_reused_without_reusing_clock_features(self):
         query = dict(output_bits=12, terms=[

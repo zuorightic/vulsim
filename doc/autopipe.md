@@ -2,7 +2,7 @@
 
 模型参数位于 `vullib/models/autopipe/`，推理、候选选择、编译入口和软件测试位于 `tools/autopipe/`。示例输入位于 `example/autopipe/`。这些文件足以在新检出中重新编译 RTLzz 并生成 RTL，不需要历史实验目录、服务器脚本、后端数据库、研究账本或本机预编译程序。
 
-当前模型是项目唯一的发布模型基线，包含 ASAP7 与 Nangate45 工艺参数。参数、局部本体预算、等效采样周期反解以及完整候选计价和排序保持冻结语义；后续扩展与优化从这些资源开始。模型中的历史 schema、来源身份和哈希用于兼容与校验，不作为多个可选模型版本。拟合方法、适用范围和维护边界见[模型说明](mission/models.md)。
+正式入口使用同一套发布候选组合。ASAP7 和 Nangate45 各有 14 个新响应，覆盖五族小算子的面积和时延、G 的面积和时延、输入及输出捕获寄存器的面积。G 从当前候选的编译图读取归约项、逐位负载和捕获寄存器，按结构及局部周期计价。其余状态、控制、共享开销和预算换算沿用原模型。[函数形式与各工艺的覆盖范围](mission/models.md)
 
 ## 依赖和编译
 
@@ -15,13 +15,15 @@ cd vulsim
 git submodule update --init --recursive
 ```
 
-需要 Linux、Python 3.10 或更新版本、CMake 3.20 或更新版本，以及 LLVM/Clang 18 开发包。功能仿真使用 Icarus Verilog。Ubuntu 已配置 LLVM 18 软件源时：
+运行环境需要 Linux、Python 3.10 或更新版本、NumPy、CMake 3.20 或更新版本，以及 LLVM/Clang 18 开发包。功能仿真使用 Icarus Verilog。在已配置 LLVM 18 软件源的 Ubuntu 上可执行以下命令。
 
 ```bash
-sudo apt install python3 cmake make g++ llvm-18-dev clang-18 libclang-18-dev iverilog
+sudo apt install python3 python3-numpy cmake make g++ llvm-18-dev clang-18 libclang-18-dev iverilog
 python3 -B -m tools.autopipe check-models
 python3 -B -m tools.autopipe build --jobs 4
 ```
+
+固定池回放的验收环境使用 NumPy 2.4.3。需要复现该数值环境时，可用 Python 3.11 或更新版本创建虚拟环境，激活后运行 `python3 -m pip install numpy==2.4.3`。VUL 会调用当前 PATH 中的 `python3` 执行相同的评分入口。
 
 构建入口从当前 RTLzz 子模块源码生成 `build/autopipe/rtlzz-workload`，并保存编译输入与程序哈希。生成前会核对本地构建收据。修改编译器源码或头文件后，重新运行 `build` 命令即可。使用其他构建位置时，将相同的 `--build-dir` 同时传给 `build` 和 `generate`。
 
@@ -57,7 +59,7 @@ python3 -B -m tools.autopipe generate \
   --out build/mac32-asap7-D --check
 ```
 
-生成 `build/mac32-asap7-D/D.sv` 和 `selection.json`。RTL 顶层模块名为 `Workload`。输出还保存实际候选、静态代价、预算反解与评分轨迹。`--check` 将生成的 RTL 与独立整数和周期参考进行 96 周期仿真，覆盖复位、独立输入写使能、valid 保持及气泡。
+生成 `build/mac32-asap7-D/D.sv` 和 `selection.json`。候选池、D 评分轨迹及选择记录带有模型名称 `numerical_model` 和清单指纹 `model_manifest_sha256`。VUL 输出目录中的 `result.json` 同时保存这两个字段。RTL 顶层模块名为 `Workload`。输出还保存实际候选、静态代价、预算反解与评分轨迹。`--check` 将生成的 RTL 与独立整数和周期参考进行 96 周期仿真，覆盖复位、独立输入写使能、valid 保持及气泡。
 
 Nangate45 使用相同接口：
 
@@ -89,7 +91,7 @@ python3 -B -m tools.autopipe generate \
 
 Montgomery256 的快速验证可以用同样的命令格式，选择 `montgomery256`、`--target-period-ps 3000`，并传入 `--mul-block-widths 0 --add-limb-widths 0`。这组配置保留原算术结构，D 仍搜索寄存器位置。完整同名配置包含分块与分段候选，完备计价耗时更长。
 
-独立 Python 入口通过各算例目录下的 `source.cpp` 和 `request.json` 读取计算图。复杂算例的模型覆盖和搜索用时随工艺、级数和请求周期变化。Nangate45 的实证应用范围为 MAC32、Add512、Mul128。
+独立 Python 入口通过各算例目录下的 `source.cpp` 和 `request.json` 读取计算图。复杂算例的模型覆盖和搜索用时随工艺、级数和请求周期变化。Nangate45 的本体预算合同覆盖 Add、Mul 和 G。完整候选的结构及其各个端点都需要能在该工艺的合同下完成计价。[工艺与资格](mission/models.md#采样窗口与等效周期)
 
 Python 的每个已登记源默认使用 `vullib/models/autopipe/workloads.json` 中的对应结构语法；自定义源默认使用通用配置。两入口都可以用 `--candidate-profile` 选择语法，或显式指定有限的乘法分块和加减法段宽：
 
@@ -100,7 +102,7 @@ python3 -B -m tools.autopipe generate \
   --out build/mul128-finite-D --timeout-s 600 --check
 ```
 
-每个列表要求数值不重复，最多组成 16 种结构组合。候选由原生编译器以及静态平衡、依赖深度和模型压力调度产生；D 使用当前模型的预算、反解和完整代价选择。该入口对当前输入重新运行明示的有限搜索，不读取论文中保存的获胜结果，也不承诺在不同候选池或编译输入下逐字节复现所有历史选中 RTL。对照 VUL 与 Python 时，使用 VUL 提取的同一份源请求并匹配参数；独立示例的封装、复位和接口差异也会改变结果。
+每个列表要求数值不重复，最多组成 16 种结构组合。候选由原生编译器以及静态平衡、依赖深度和模型压力调度产生；D 使用当前模型的预算、反解和完整代价选择。该入口对当前输入重新运行明示的有限搜索，不读取论文中保存的获胜结果，也不承诺在不同候选池或编译输入下逐字节复现所有历史选中 RTL。对照 VUL 与 Python 时，将 VUL 输出目录 `*.pipeline_*.cpp.autopipe/source-request.json` 原样传给 Python 的 `--source-request`，使用相同的工艺、L、周期、候选 profile 和显式宽度。这样复位、接口与计算源也能对齐。请求引用同目录生成的 `source.cpp`，进行对照时需保留该文件。
 
 `--method B` 使用不拆分的结构并按简单代价选择放置；`--method C` 在结构语法中按简单代价选择；`--method A --latency 1` 生成未拆分参考。结果中的带实际单位的预测仍来自后端代价模型，C 的抽象分数单独保存在候选记录中。
 
@@ -114,6 +116,6 @@ python3 -B -m tools.autopipe generate \
 python3 -B -m unittest discover -s tools/autopipe/tests -v
 ```
 
-测试保留迁移前的 13 份软件预测，覆盖 ASAP7 八种 workload、Nangate45 三种 workload，以及 C 所选候选。测试逐项比较节点组成后的面积、完整周期和分级结果；在线计价时禁止文件读取和子进程。另检查模型资源修改及平台身份错误会被拒绝。测试输入约 221 KiB，不含后端数据库、实测标签或训练流程。
+回归使用 13 份已冻结的编译图、寄存器状态和所有者记录，覆盖 ASAP7 八种 workload、Nangate45 三种 workload 及 C 所选候选。正式运行时逐项对照发布候选的独立预期值。测试检查完整周期、分级结果和总面积，也检查 G 的成员归属、负载映射和资源身份。计价期间禁止读取外部文件和启动子进程。
 
 模型参数的数值一致性由已保存的预测回归检查。当前实现、拟合方法和注意事项集中在[维护文档](mission/README.md)；旧过程原文已移出发布文件树，不构成执行排程。
