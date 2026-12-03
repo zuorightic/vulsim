@@ -7,6 +7,7 @@ from functools import lru_cache
 import hashlib
 import json
 import math
+import re
 
 import numpy as np
 
@@ -18,6 +19,12 @@ from .nangate45_pipeline import ASAP7_COVER
 FAMILIES = dict(add='Add/ADC', adc='Add/ADC', sub='Sub/SBB', sbb='Sub/SBB',
                 mul='Mul', ult='Compare', ule='Compare', eq='Compare', mux='Mux')
 G_CONSUMERS = frozenset(('add', 'adc', 'sub', 'mul', 'not', 'shl', 'reduction', 'mux'))
+G_PORT_ROLES = {
+    'sub': ('minuend', 'subtrahend'), 'adc': ('lhs', 'rhs', 'carry'),
+    'mux': ('select', 'true_data', 'false_data'), 'shl': ('data', 'amount'),
+    'shr': ('data', 'amount'),
+}
+CONSUMER_PIN = re.compile(r'c([0-9]+)_([0-9]+)')
 METRICS = ('delay_ps', 'area_um2')
 BANKS = ('input_service', 'external_state')
 
@@ -78,23 +85,68 @@ def reduction_geometry(width, encoded_terms):
     return reductions.reduction_features(query)['intensive']
 
 
-def reduction_features(local):
+def reduction_load_statistics(local):
+    """Count each logical operand pin once, retaining its G bit and port."""
+    w = local['output_bits']
+    loads = local['loads']
+    if [load['op'] for load in loads] != local['consumers']:
+        raise ValueError('G consumer list differs from compiled loads')
+    pins, uses, consumers = Counter(), Counter(), []
+    for index, load in enumerate(loads):
+        op = load['op']
+        if not op or op in ('unsupported', 'unsupported_binary'):
+            raise ValueError(f'G consumer {index}: unresolved operation {op!r}')
+        ports = []
+        for port, arg in enumerate(load['args']):
+            runs = []
+            for position, token in enumerate(arg):
+                if token in ('0', '1'):
+                    continue
+                # External dynamic atoms and outputs of neighbouring consumers
+                # are legitimate operands, but do not directly load this G.
+                if isinstance(token, str) and token.startswith('i') and token[1:].isdecimal():
+                    if 'input_bits' not in local or int(token[1:]) < local['input_bits']:
+                        continue
+                match = CONSUMER_PIN.fullmatch(token) if isinstance(token, str) else None
+                if match and int(match[1]) < len(loads):
+                    # Width on older shells is the demanded result prefix. A
+                    # neighbouring operand may reference higher declared bits.
+                    declared = loads[int(match[1])].get('declared_width')
+                    if declared is None or int(match[2]) < declared:
+                        continue
+                if not (isinstance(token, str) and token.startswith('p') and token[1:].isdecimal()
+                        and int(token[1:]) < w):
+                    raise ValueError(f'G consumer {index} ({op}) port {port} bit {position}: invalid origin {token!r}')
+                bit = int(token[1:])
+                pins[bit] += 1
+                uses[op] += 1
+                # Consecutive positions mapped to consecutive G bits share a run.
+                if runs and position == runs[-1]['operand_lo'] + runs[-1]['count'] and bit == runs[-1]['g_lo'] + runs[-1]['count']:
+                    runs[-1]['count'] += 1
+                else:
+                    runs.append(dict(operand_lo=position, g_lo=bit, count=1))
+            if runs:
+                roles = G_PORT_ROLES.get(op, ())
+                role = roles[port] if port < len(roles) else f'operand_{port}'
+                ports.append(dict(port=port, role=role, pin_count=sum(r['count'] for r in runs), bit_runs=runs))
+        consumers.append(dict(operation=op, pricing='registered' if op in G_CONSUMERS else 'generic_wiring',
+                              ports=ports))
+    captures = local['direct_captures']
+    for bank, group in enumerate(captures):
+        for pin, bit in enumerate(group):
+            if type(bit) is not int or not 0 <= bit < w:
+                raise ValueError(f'G capture {bank} pin {pin}: invalid output bit {bit!r}')
+    return dict(consumers=consumers, pin_uses_by_operation=dict(uses), driven_bits=len(pins),
+                operand_pin_count=sum(pins.values()), peak_operand_fanout=max(pins.values(), default=0),
+                direct_capture_pin_count=sum(map(len, captures)), direct_captures=captures,
+                direct_gate_input_count=None, generic_operations=sorted(set(local['consumers']) - G_CONSUMERS))
+
+
+def reduction_features(local, statistics=None):
     w = local['output_bits']
     geo = reduction_geometry(w, diagnostic.key(local['terms']))
-    loads = local['loads']
-    if [load['op'] for load in loads] != local['consumers'] or set(local['consumers']) - G_CONSUMERS:
-        raise ValueError('unsupported or inconsistent G consumer operation')
-    pins, uses = Counter(), Counter()
-    for load in loads:
-        for arg in load['args']:
-            for token in arg:
-                if token.startswith('p'):
-                    bit = int(token[1:])
-                    if not 0 <= bit < w:
-                        raise ValueError('G load bit outside output width')
-                    pins[bit] += 1
-                    uses[load['op']] += 1
-    direct = sum(map(len, local['direct_captures']))
+    stats = reduction_load_statistics(local) if statistics is None else statistics
+    uses = Counter(stats['pin_uses_by_operation'])
     area = {name: geo['ks_fused_'+name] for name in
             ('full_cuts', 'half_cuts', 'unpaired_xor', 'unpaired_and', 'unpaired_or', 'unpaired_not')}
     area.update(mux_loaded_bits=uses['mux'], add_loaded_bits=uses['add'])
@@ -107,8 +159,8 @@ def reduction_features(local):
              path=path, fanout=geo['ks_fused_log2_max_fanout'], overlap=geo['word_overlap_fraction'],
              half=geo['ks_fused_half_fraction'], unpaired=geo['ks_fused_unpaired_fraction'],
              mux=uses['mux']/w, add=uses['add']/w, load_depth=(uses['mux'] + uses['add'])/w*np.log1p(depth),
-             load_peak=np.log1p(max(pins.values(), default=0)), fraction_driven=len(pins)/w,
-             capture_bit_ratio=direct/w, log_consumer_count=np.log1p(len(loads)))
+             load_peak=np.log1p(stats['peak_operand_fanout']), fraction_driven=stats['driven_bits']/w,
+             capture_bit_ratio=stats['direct_capture_pin_count']/w, log_consumer_count=np.log1p(len(local['loads'])))
     x.update({'load_'+op: np.log1p(uses[op]/w) for op in G_CONSUMERS})
     return {'delay_ps': (delay, x), 'area_um2': (area, x)}
 
@@ -173,23 +225,32 @@ class DirectPrices:
         return [parameters(self.models[family][k], features[k]) for k in METRICS]
 
     def _reduction_parameters(self, encoded):
-        features = reduction_features(json.loads(encoded))
-        return [parameters(self.models['G'][k], features[k]) for k in METRICS]
+        local = json.loads(encoded)
+        stats = reduction_load_statistics(local)
+        features = reduction_features(local, stats)
+        return [parameters(self.models['G'][k], features[k]) for k in METRICS], stats
 
     @contextmanager
     def compiled_regions(self, owners):
         """Keep each wiring description once; budget traces contain its structural digest."""
         bound = {}
-        rows = []
+        rows, load_reports = [], []
         for row in owners['G_regions']:
             query = row['query']
             wiring = diagnostic.key(query['compiled_load'])
             identity = hashlib.sha256(wiring.encode()).hexdigest()
-            bound[identity] = self._g(wiring)
+            try:
+                params, stats = self._g(wiring)
+            except ValueError as error:
+                raise ValueError(f"G {row['root']} at stage {row['stage']}: {error}") from error
+            bound[identity] = params, stats
+            reports = [dict(consumer, node=node) for consumer, node in
+                       zip(stats['consumers'], row['consumer_nodes'], strict=True)]
+            load_reports.append(dict(stats, consumers=reports, root=row['root'], stage=row['stage']))
             rows.append(dict(row, query=dict(query, compiled_load=identity)))
         token = self._bound.set(bound)
         try:
-            yield dict(owners, G_regions=rows)
+            yield dict(owners, G_regions=rows, G_load_estimates=load_reports)
         finally:
             self._bound.reset(token)
 
@@ -222,11 +283,14 @@ class DirectPrices:
         if isinstance(local, str):
             if local not in self._bound.get():
                 raise ValueError('G load digest has no binding in the current design')
-            params = self._bound.get()[local]
+            params, stats = self._bound.get()[local]
         else:
-            params = self._g(diagnostic.key(local))
-        return dict(zip(METRICS, (curve(t, p) for p in params)), source='direct structural expanded G',
-                    qualified=False, extrapolation=True)
+            params, stats = self._g(diagnostic.key(local))
+        price = dict(zip(METRICS, (curve(t, p) for p in params)), source='direct structural expanded G',
+                     qualified=False, extrapolation=True)
+        if stats['generic_operations']:
+            price['generic_wiring_accuracy_pending'] = stats['generic_operations']
+        return price
 
     def state_areas(self, projection):
         t = projection['target_ps']

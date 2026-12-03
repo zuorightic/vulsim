@@ -10,9 +10,11 @@ WIRE = {'wire', 'slice', 'bitselect', 'concat'}
 
 
 class Graph:
-    def __init__(self, raw):
+    def __init__(self, raw, *, reduction_loads=False):
         if raw['version'] != 'prospective-workload-graph-v1':
             raise ValueError('unknown graph representation')
+        self.raw = raw
+        self.reduction_loads = reduction_loads
         self.nodes, self.ports = raw['nodes'], raw['ports']
         if any(n['id'] != i or not 1 <= n['width'] <= 4096 for i, n in enumerate(self.nodes)):
             raise ValueError('dense scalar graph with widths 1..4096 required')
@@ -35,6 +37,7 @@ class Graph:
             if n['constant'] or n['operation'] == 'input':
                 continue
             wanted, op = self.demand[i], n['operation']
+            shift = self.right_shift_offset(n) if reduction_loads and op == 'shr' else None
             if op == 'concat':
                 base = 0
                 for a in reversed(n['operands']):
@@ -49,10 +52,21 @@ class Graph:
                         raise ValueError('unsigned graph required')
                     if a['node'] is None:
                         continue
-                    if op == 'slice':
+                    if shift is not None:
+                        if k == 1:
+                            continue
+                        bits = [b + shift for b in wanted]
+                    elif op == 'slice':
                         bits = [b + n['lo'] for b in wanted]
                     elif op == 'bitselect':
                         bits = [n['bit']]
+                    elif reduction_loads and op in ('and', 'or', 'xor', 'not'):
+                        # A constant output consumes neither input. A bypass
+                        # consumes only the input that supplies its value.
+                        inputs = self.operand(a)
+                        outputs = self.origins(i)
+                        bits = [b for b in wanted if b < len(inputs) and isinstance(inputs[b], tuple)
+                                and outputs[b] in ((i, b), inputs[b])]
                     elif op in ('wire', 'not'):
                         bits = wanted
                     elif op == 'adc' and k == 2 or op == 'mux' and k == 0:
@@ -65,11 +79,40 @@ class Graph:
                         bits = range(a['width'])
                     feed(a['node'], bits)
 
+    def right_shift_offset(self, node):
+        data, amount = node['operands']
+        if amount['node'] is None:
+            value = int(amount['literal_hex'], 16)
+        else:
+            source = self.nodes[amount['node']]
+            if not source['constant']:
+                return None
+            value = int(source['known_one_hex'], 16)
+        return min(value, data['width'])
+
     def operand(self, a):
         if a['node'] is not None:
             return self.origins(a['node'])
         value = int(a['literal_hex'], 16)
         return tuple(str((value >> b) & 1) for b in range(a['width']))
+
+    def load_operand(self, sink, pin):
+        """Select the operand pins that can drive demanded, dynamic logic."""
+        node = self.nodes[sink]
+        bits = self.operand(node['operands'][pin])
+        op = node['operation']
+        if op in ('and', 'or', 'xor', 'not') or (op == 'mux' and pin != 0):
+            outputs = self.origins(sink)
+            live = self.demand[sink]
+            return tuple(value if b in live and outputs[b] == (sink, b) else '0'
+                         for b, value in enumerate(bits))
+        if op in ('add', 'adc', 'sub', 'mul'):
+            outputs = self.origins(sink)
+            limit = max((b for b in self.demand[sink] if outputs[b] == (sink, b)), default=-1) + 1
+            if op == 'adc' and pin == 2:
+                limit = min(limit, 1)
+            return bits[:limit] + ('0',) * max(0, len(bits) - limit)
+        return bits
 
     @lru_cache(None)
     def origins(self, i):
@@ -77,6 +120,10 @@ class Graph:
         op, width = n['operation'], n['width']
         if op == 'concat':
             bits = tuple(b for a in reversed(n['operands']) for b in self.operand(a))
+        elif self.reduction_loads and op == 'shr' and (shift := self.right_shift_offset(n)) is not None:
+            data = n['operands'][0]
+            inputs = self.operand(data)[:data['width']]
+            bits = (inputs[shift:shift + width] + ('0',) * width)[:width]
         elif op in WIRE:
             a = self.operand(n['operands'][0])
             lo = n['lo'] if op == 'slice' else n['bit'] if op == 'bitselect' else 0

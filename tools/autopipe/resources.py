@@ -98,13 +98,21 @@ class DirectRuntime:
                     if root in overrides and 'compiled_load' not in overrides[root]:
                         overrides[root] = dict(overrides[root], compiled_load=region['query']['compiled_load'])
                 kwargs['owner_queries'] = overrides
-            return workload_diagnostic.evaluate(graph, view, state, bound, self.prices, **kwargs)
+            prediction = workload_diagnostic.evaluate(graph, view, state, bound, self.prices, **kwargs)
+            prediction['G_load_estimates'] = bound['G_load_estimates']
+            return prediction
 
     def optimize(self, graph, view, state, owners, **kwargs):
         from .workload_tight_equivalent import optimize
         with self.bound(graph, view, state, owners) as bound:
             result = optimize(graph, view, state, bound, self.prices, self.contract, **kwargs)
             result['model_response_refitted'] = True
+            # Each candidate retains its physical pin mapping once, independently
+            # of how many local-period proposals were tried for the same wiring.
+            if result['prediction'] is None:
+                result['G_load_estimates'] = bound['G_load_estimates']
+            else:
+                result['prediction'] = dict(result['prediction'], G_load_estimates=bound['G_load_estimates'])
             return result
 
 

@@ -1,6 +1,11 @@
 """Resolve the loads of each reduction from the graph, stage placement and state slots."""
 from collections import defaultdict
 
+from .workload_demand import Graph
+
+
+G_LOAD_RULES = 'compiled-g-pin-loads-v2'
+
 
 def _sinks(graph, roots):
     sinks = defaultdict(set)
@@ -9,8 +14,8 @@ def _sinks(graph, roots):
         if (not graph.demand[node_id] or node['constant'] or node['operation'] == 'input'
                 or graph.wire_equivalent(node_id)):
             continue
-        for operand in node['operands']:
-            for bit in graph.operand(operand):
+        for pin in range(len(node['operands'])):
+            for bit in graph.load_operand(node_id, pin):
                 if isinstance(bit, tuple) and bit[0] in roots and bit[0] != node_id:
                     sinks[bit[0]].add(node_id)
     return sinks
@@ -71,16 +76,16 @@ def _local(graph, region, consumer_ids, regions, capture):
             for term in downstream['terms']:
                 bits = ['0'] * width
                 for source, bit, column in term:
-                    bits[column] = token((source, bit))
+                    bits[column] = token(graph.origins(source)[bit])
                 args.append(bits)
         else:
             operation, width = node['operation'], max(out) + 1
-            for pin, operand in enumerate(node['operands']):
-                bits = graph.operand(operand)
+            for pin in range(len(node['operands'])):
+                bits = graph.load_operand(node_id, pin)
                 if operation in ('add', 'adc', 'mul', 'sub', 'not') or (operation == 'shl' and pin == 0):
                     bits = bits[:width]
                 args.append([token(bit) for bit in bits])
-        loads.append(dict(op=operation, width=width, args=args, out=out))
+        loads.append(dict(op=operation, width=width, declared_width=node['width'], args=args, out=out))
 
     # Geometry extraction uses a fixed coordinate. The pricing query carries
     # the actual (possibly local-equivalent) period independently of these pins.
@@ -94,6 +99,8 @@ def bind_reduction_loads(graph, view, state, owners):
     regions = {region['root']: region for region in owners['G_regions']}
     if not regions:
         return owners
+    if not graph.reduction_loads:
+        graph = Graph(graph.raw, reduction_loads=True)
     roots = {member: root for root, region in regions.items() for member in region['members']}
     sinks = _sinks(graph, regions)
     placement = view['placement']
@@ -104,6 +111,6 @@ def bind_reduction_loads(graph, view, state, owners):
         if len(consumers) != region['query']['consumer_count']:
             raise ValueError(f"G {root}: consumers disagree with the exported placement")
         capture = _capture_groups(graph, region, state['slots'])
-        local = _local(graph, region, consumers, regions, capture)
-        bound.append(dict(region, query=dict(region['query'], compiled_load=local)))
+        local = dict(_local(graph, region, consumers, regions, capture), load_rules=G_LOAD_RULES)
+        bound.append(dict(region, consumer_nodes=consumers, query=dict(region['query'], compiled_load=local)))
     return dict(owners, G_regions=bound)
