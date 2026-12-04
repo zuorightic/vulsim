@@ -13,6 +13,11 @@ import tempfile
 import time
 
 ROOT = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(ROOT))
+
+from tools.autopipe.workload_equivalent import score_key
+from tools.autopipe.workload_software_validation import bench
+
 CASES = [
     dict(id='mac32-asap7', case='mac32', platform='asap7', period=1200, profile='mac32'),
     dict(id='mac32-nangate45', case='mac32', platform='nangate45', period=1500, profile='mac32'),
@@ -56,6 +61,22 @@ def command(args, log):
     return time.monotonic() - start
 
 
+def simulate_python(folder, workload, selection):
+    artifact = selection['selected_candidate']['artifact']
+    spec = read(ROOT / 'example/autopipe' / workload / 'semantics.json')
+    ports = {p['name'].removeprefix('__vul_port_'): p['name'] for p in artifact['ports']}
+    text, checks = bench(spec, artifact, selection['L'], port_names=ports)
+    testbench = folder / 'python-tb.sv'
+    executable = folder / 'python-sim.vvp'
+    testbench.write_text(text)
+    command(['iverilog', '-g2012', '-s', 'tb', '-o', executable, selection['rtl'], testbench],
+            folder / 'python-iverilog.log')
+    log = folder / 'python-simulation.log'
+    command(['vvp', executable], log)
+    assert 'PASS' in log.read_text().splitlines()
+    return dict(status='passed', cycles=96, integer_cycle_checks=checks)
+
+
 def check(spec, base, baselines):
     folder = base / spec['id']
     folder.mkdir()
@@ -83,17 +104,24 @@ def check(spec, base, baselines):
     pool_python = read(python / 'candidate-pool.json')
     assert all(item['model_manifest_sha256'] == model_id
                for item in (report, selected_vul, selected_python, pool_vul, pool_python))
+    assert len({item['operator_known_bit_rules'] for item in
+                (report, selected_vul, selected_python, pool_vul, pool_python)}) == 1
     assert pool_vul['grammar'] == pool_python['grammar']
     assert pool_vul['ineligible_structures'] == pool_python['ineligible_structures']
     if spec['id'] == 'mixed-mul-widths':
         assert [r['grammar'] for r in pool_vul['ineligible_structures']] == [[64, 0]]
         assert all(r['grammar'] == [16, 0] for r in pool_vul['candidates'])
     assert [candidate_identity(r) for r in pool_vul['candidates']] == [candidate_identity(r) for r in pool_python['candidates']]
-    for i in range(len(pool_vul['candidates'])):
+    ranks = [[], []]
+    for i, row in enumerate(pool_vul['candidates']):
         trace = Path('scores') / f'{i:03d}.json.gz'
         with gzip.open(Path(report['selection']).parent / trace) as a, gzip.open(python / trace) as b:
             left, right = json.load(a), json.load(b)
             assert left == right and left['model_manifest_sha256'] == model_id, (spec['id'], trace)
+            for ranking, trace_result in zip(ranks, (left, right), strict=True):
+                if (prediction := trace_result['prediction']) is not None:
+                    ranking.append(score_key(prediction) + (row['rtl_sha256'],))
+    assert sorted(ranks[0]) == sorted(ranks[1])
     assert selected_vul['rtl_sha256'] == selected_python['rtl_sha256']
     assert selected_vul['prediction'] == selected_python['prediction']
     assert selected_vul['selected_candidate']['placement'] == selected_python['selected_candidate']['placement']
@@ -102,11 +130,12 @@ def check(spec, base, baselines):
         assert any(len(read(Path(r['folder']) / 'owners.json')['G_regions']) >= 2 for r in pool_vul['candidates'])
     simulation_time = command([vul / 'run.sh'], folder / 'simulation.log')
     assert f"AUTOPIPE {spec['case'].upper()} PASS" in (folder / 'simulation.log').read_text()
+    python_simulation = simulate_python(folder, spec['case'], selected_python)
     row = dict(**spec, L=report['L'], candidate_count=selected_vul['candidate_count'],
         search_grammar=selected_vul['search_grammar'], selected_grammar=selected_vul['selected_candidate']['grammar'],
         vul_time_s=vul_time, python_time_s=python_time, simulation_time_s=simulation_time,
-        identical_candidate_pool=True, identical_selected_RTL=True, identical_prediction=True,
-        simulation='passed', normalized_RTL_sha256=normalized_rtl(selected_vul['rtl']),
+        identical_candidate_pool=True, identical_selected_RTL=True, identical_prediction=True, identical_ranking=True,
+        simulation='passed', python_simulation=python_simulation, normalized_RTL_sha256=normalized_rtl(selected_vul['rtl']),
         graph_placement_sha256=fingerprint(selected_vul), predicted_period_ps=selected_vul['prediction']['critical_required_ps'],
         predicted_area_um2=selected_vul['prediction']['total_area_um2'], selection=report['selection'])
     old = next((b for b in baselines if b['case'] == spec['case'] and b['platform'] == spec['platform'] and b['period_ps'] == spec['period']), None)

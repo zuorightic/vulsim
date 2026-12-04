@@ -1,36 +1,51 @@
 # AutoPipe 模型校准计划与资料
 
-直接结构参数随 VULSim `8945055` 发布。后续提交 `061f22a` 更新了 G 的消费者接线提取规则，继续使用同一组发布系数。当前待办是下文的小算子已知位传播与常数算术校准。[现行模型合同](models.md) · [发布与接线回归验收](release-candidate-20261202.md)
+直接结构参数随 VULSim `8945055` 发布。后续提交 `061f22a` 更新了 G 的消费者接线提取规则。交接基线为 VULSim `d8f2344` 和 RTLzz `e461d2c`。下一轮以已知位评分修复后的发布模型为对照，冻结发布参数和 `diagnostic_only`、`full_D_ready=false` 资格标记。ASAP7 `Mul` 校准计划待审阅。[现行模型合同](models.md) · [发布与接线回归验收](release-candidate-20261202.md)
 
-## 小算子已知位传播与常数算术校准计划（2026-12-03）
+## 下一轮 ASAP7 Mul 校准计划（2026-12-04）
 
-**诊断已完成，修复与补测待实施。** 对照版本为 VULSim `061f22a`、RTLzz `e461d2c`，使用 `8945055` 接入的直接结构模型。先让编译器把能证明的恒定位、恒定结果和纯接线传到后继算子的评分输入，再测量其余动态逻辑的面积和时延。两种工艺的五族小算子均缺整侧数据输入为常数的训练结构。127 个训练源中仅 8 个有显式固定位，集中在普通 Add 和 Mul，37 个验证源和 18 个原独测源均未覆盖。固定进位、固定借位与不等宽输入的高位补零另计。[逐源覆盖表](../../../vulsim-artifacts/autopipe-model-calibration/operator-constant-coverage-20261203/coverage.csv)
+### 面积公式和输入特征
 
-### 1. 用编译器修复可证明的位信息
+先沿用发布模型的紧端、松端及周期过渡形式，将 `Mul` 面积工作量中重复的 `gates` 和 `retained_terms` 合为一项，再分别计数动态位相乘形成的部分积和动态位与已知 `1` 形成的移位副本。两类计数在同一公式中各用紧端、松端经验系数。位宽、有效输出、捕获和负载继续参与预测。以发布的动态项系数为初始对照，用历史动态样本和新混合结构检验是否需要共同重拟合。完全化简为常数或接线的算子进入软件回归，寄存器、控制和负载按其实际归属计价。[发布特征提取](../../tools/autopipe/direct_structure.py) · [直接分项试算](../../../vulsim-artifacts/autopipe-model-calibration/constant-mul-area-candidate-20261204/direct_work_experiment.py)
 
-- 在 RTLzz 计算图上逐节点推导已知零、已知一和可证明的接线关系，让 VUL 与 Python 入口从同一份图构造后继算子的评分请求。按实际位宽、符号、截断位置及进借位语义处理加减法，按无符号乘积的尾零和上界处理乘法，按取值范围或固定位冲突推导比较结果，选择器保留两分支共同的固定位。对乘以零或二次幂、恒定选择端等可化简情况，零代价只用于确实消去的组合本体。仍需保留的流水寄存器、控制和负载按其原有归属计价。[RTLzz 位推导](../../rtlzz/src/backend/beir.cpp) · [单算子已知位规则](../../tools/autopipe/wide_arithmetic.py) · [后继请求构造](../../tools/autopipe/workload_demand.py)
-- 用现有 8 位穷举用例同时核对真值、导出图和后继请求。两个低 2 位为零的数相加或相减，低 2 位仍为零。其中一个再乘 8，低 5 位为零。范围已知小于 64 的无符号数与 64 比较，后继 Mux 应收到恒真的选择端。另覆盖分段 ADC/SBB、溢出、切片、两个比较结果皆可出现的反例，以及原本已正确传递的 Mux 共同零位。[可复现的源和原始结果](../../../vulsim-artifacts/autopipe-model-calibration/operator-constant-coverage-20261203/bitpaths/README.md)
-- 将位推导与评分规则的版本纳入缓存和生成记录。从 `vulrtlgen` 提取同一份源请求给 Python 入口，对照候选、流水位置、局部输入和功能仿真，并核查 Montgomery 曾发生的乘法结果由 64 位误缩为 32 位的回归。若推导影响算子实际生成或寄存器放置，记录新 RTL 指纹并验证功能，原物理标签只关联到相同 RTL、相同配方的候选。
+用已有综合网表核对常量位排列改变了哪些部分积列、归约和信号扇出。优先试验少量可以从编译图提取的量，例如保留输出所依赖的列高、相邻列的重叠和归约后的分支负载。多个量在对照结构中同步变化时，先检验系数对训练组的敏感度，再决定是否合并或补一组能区分它们的结构。现有归约估计中的全加器数和分支负载在六个常量训练结构上的相关系数约为 0.99998，暂用作实验对照。[系数核查](../../../vulsim-artifacts/autopipe-model-calibration/constant-mul-area-candidate-20261204/mul-design-audit.json) · [综合网表的面积归属](../../../vulsim-artifacts/autopipe-model-calibration/constant-mul-area-candidate-20261204/sealed-pair-summary.json)
 
-### 2. 固定系数，量出软件修复后的剩余误差
+按工艺、算子族和指标共享系数。生成时从编译图计算位宽、已知位掩码、输出需求及连接关系，直接预测新的位宽、常量和接线。应用名和 RTL 指纹用于识别和复现实验，每个常量以它的位掩码和所形成的图结构参与同一套计算。普通连乘按编译图中的二输入 `Mul` 逐节点计价，可用作组合验证。新结构的精度通过整组留出检验，并按实测覆盖报告适用范围和外推标记。[现行模型合同](models.md)
 
-先固定 RTL、寄存器放置、原局部等效周期及其他分项，用发布系数逐实例比较传播前后的输入与预测。随后恢复正常的局部预算、S/shared 联动和排序，对照整机结果。ASAP7 NTT8×64、16 级、800 ps 的掩码试算使整机面积高估从 50.51% 降至 36.05%，可作为第一步的复现依据。15 个 Mul 的原预测比逐实例综合面积高 8,747.78 µm²，整侧常数 Add、Sub、ULT 也各有高估。逐实例 Yosys 面积用于定位偏差，最终整机误差用同配方 GRT 核对。输出按族列出修复前后误差、绝对差额以及仍需实测的结构。[NTT 分阶段核对](../../../vulsim-artifacts/autopipe-model-calibration/ntt-area-diagnosis-20261203/findings.md) · [按常数输入分组的面积](../../../vulsim-artifacts/autopipe-model-calibration/operator-constant-coverage-20261203/ntt/summary.json)
+### 补测矩阵
 
-### 3. 对仍有动态逻辑的常数运算分批补测
+| 用途 | 结构和对照 | ASAP7 新增正式点 |
+| --- | --- | ---: |
+| 开发混合输入 | 复用已有的两份 `128×65`、取乘积高 65 位的常量结构。各将右侧 33 个置一位中的 16 个改为动态位，保持可能非零的位位置和输出切片。总数仍为 4,224 个可能参与归约的位项，其中 2,048 个为动态位相乘，2,176 个为移位副本。 | 30 |
+| 独测新位宽与位型 | 两个 `112×57` 结构取高 57 位。两常量各有 23 个置一位，连续段长度相同，段间距不同。冻结候选后，比较绝对面积和同周期成对差。 | 30 |
+| 备选窗口对照 | 若已有窗口组的误差仍集中于有效动态位宽，在同一对 `112×57` 结构上把左侧低 32 位固定为零，保留高 80 位动态输入和原输出切片。 | 30 |
 
-| 优先级 | 算子 | 对照实验与扩测依据 |
-| --- | --- | --- |
-| 首批正式补采 | Mul | 固定动态输入位宽、常数位宽、置一位数及输出范围，只改变连续或交错的位排列。首对可复用节点 305 的 65 位、33 个一的两个常数作诊断，同一组内比较相同周期。这一对在现有全宽模型中得到相同特征，独立同配方综合面积却相差 43.34%，仅重拟合系数仍会给出相同预测。单独考察全宽输出与只取高位。按部分积列的分布、化简后仍需相加的项数等提取共享特征，并用其他常数和未见位宽检验。 |
-| 第二批成对试测 | Add/ADC、Sub/SBB、ULT/ULE | 在同宽、同负载下改变常数低位的固定位段，或改变比较阈值。加减法分别控制进位、借位，并区分 `x-C` 与 `C-x`。检验剩余进借位传播范围和实际参与比较的位数。按第二步的剩余误差排序，出现可重复的面积或时延偏差再扩为正式扫描。 |
-| 小规模核验 | EQ、数据 Mux | EQ 测动态数据与常数的相等比较。Mux 固定选择端为动态，比较双动态分支、一侧常数分支及两侧部分位相同的结构。原固定池没有可单独计价的常数 EQ 或常数数据 Mux 实例。先取得可归属的本体标签，再决定是否需要增加结构特征和训练样本。 |
+首轮 4 个新结构、60 个正式 GRT 点，另预留上表的窗口对照。沿用同配方的驱动、负载、寄存器外壳和本体标签。每结构紧凑、适合、宽松各 5 个不同周期，先导测量按实测 setup WNS 检查覆盖，成对比较使用共同的周期。结构、分组和 RTL 指纹已登记，周期等先导测量后确定。[测点清单](../../../vulsim-artifacts/autopipe-model-calibration/constant-mul-area-candidate-20261204/next-mul-panel.json) · [采样与有效标签](#采样与有效标签)
 
-成对实验控制工艺、位宽、保留输出、驱动、负载、寄存器外壳和后端配方，复用相容的全动态或部分已知位样本作对照。各批先登记结构、待检验的差异、数据分组与点数。每个正式结构每种工艺取紧凑、适合、宽松各 5 个不同周期，用实测 setup WNS 核查覆盖。完整覆盖两种工艺的一个正式结构共 30 点，一对共 60 点，按实际入选结构和可复用点计算新增量。训练标签采用可归属的 GRT 本体面积和时延，完全折叠成常数或接线的样例进入软件回归。沿用现有采样外壳、标签合同和资源配置。[成对常数乘法综合结果](../../../vulsim-artifacts/autopipe-model-calibration/ntt-area-diagnosis-20261203/physical/paired/adder-lib-result.json) · [正式测点与历史复用口径](#采样与有效标签)
+### 拟合顺序和采用条件
 
-### 4. 验证共享公式与发布条件
+1. 用相容历史样本和开发结构拟合面积。按结构组平衡权重，把同一结构的所有周期、等价 RTL 和同一对照组放在同一集合。以发布系数加已知位评分为基线，同一训练集上比较重拟合原公式、直接区分两类部分积、增加归约特征三种结果。已有的窄位宽、动态窗口、段间距对照和 NTT 整机记录可用于开发和版本回归。候选冻结后才读取新独测对的标签。若用独测结果改了公式，后续另取独立结构确认。[拟合与发布验收](#拟合与发布验收)
+2. 逐结构比较紧端和松端误差，报告动态、部分固定位和整侧常量的面积 WAPE，以及同周期成对差的方向和幅度。用新独测对检验特征能否迁移到新位宽和位型。新结构的绝对面积和成对差都有可复现收益，且原动态域通过回归后，再考虑替换相应的发布响应。
+3. 回放 38 个固定池的 761 个候选和 101 个同配方整机测点，比较局部等效周期、各级预测、总面积、排序和首选。发生改选时记录评分项及预算的变化，用相同 RTL 与配方的实测核对达标和面积取舍，并通过功能回归。新旧首选缺配对物理读数时，记录实测缺口。正式接入时再验证模型加载、缓存、双入口和关闭 AutoPipe 的生成基线。[完整 RTL 回放](../../../vulsim-artifacts/autopipe-model-calibration/constant-mul-area-candidate-20261204/direct-work-replay.json) · [发布验收口径](release-candidate-20261202.md)
+4. 用同一批 GRT 标签单独校准时延。先对照原公式重拟合能消除多少偏差，再根据逐结构路径和误差判断是否增加归约深度或扇出特征。分别核对本体时延、整机周期和选型。面积和时延各自满足验收条件后再采用对应系数。Nangate45 的覆盖和系数由本工艺数据独立验证。[ASAP7 首批测点](../../../vulsim-artifacts/autopipe-model-calibration/constant-mul-asap7-20261204/measurements.csv)
 
-采集前按结构分组，同一结构的全部周期、等价 RTL 和用于对照的一对常数放在同一集合。训练与验证使用相容历史样本和新样本，按结构源平衡权重，预留新的位宽和位型组做独测。NTT 已查看的反例和原独测回放用作版本回归。沿用现有平滑截断周期响应，依次对照发布模型、仅修位传播、修传播后用新增训练样本重拟合原公式、在同一训练集上加入新结构特征四种结果。这样可以分别量出位信息、样本覆盖和特征表达带来的变化。每种工艺、每个算子族的时延和面积各用一套共享系数，面向新的位宽及常数直接从编译输入计算。
+实验限于 AutoPipe 评分路径，实验数据、候选模型和回归结果保存在仓库旁的 `vulsim-artifacts`。若实验指向公共位宽推导、算术语义、候选覆盖、采样合同或发布参数的变更，先给出反例、影响范围和取舍供审阅。
 
-分别报告常数域和原动态域的 WAPE、逐结构误差、紧松端同周期有符号误差及平台是否实测可辨认。对冻结候选回放 38 个固定池的 761 条候选及 101 个同配方完整 RTL 测点，核对局部预算、各级预测、总面积、排序及首选。若新增特征在未见结构上的收益可复现，且原动态域和整机选型均通过回归，再按工艺、算子族和指标采用。若某一响应退化，单列受影响结构并保留该项发布系数。实验数据、候选、曲线和回归结果存入仓库旁的 `vulsim-artifacts`。[发布前验收要求](#拟合与发布验收) · [现有完整 RTL 同点对照](../../../vulsim-artifacts/autopipe-model-calibration/g-consumer-runtime-20261203-v1/whole-rtl-recheck.csv)
+## 已完成的已知位修复与 Mul 校准实验
+
+- **评分修复。** 已知位传播限定在 AutoPipe 评分，VUL 和 Python 都从 RTLzz 无符号计算图更新后继输入掩码和消费者规格。8 位的 128 组输入覆盖加减、分段进借位、乘法、比较和 Mux。10 组双入口请求的 95 个候选匹配，三种关闭 AutoPipe 的路径比较了 11 份 RTL，Montgomery 的相关乘积继续按 64 位评分。历史发布训练集中两种工艺都缺整侧常量样本，127 个训练结构仅有 8 个带显式固定位。[评分代码](../../tools/autopipe/operator_known_bits.py) · [软件回归及复现](../../../vulsim-artifacts/autopipe-model-calibration/operator-known-bits-20261203/README.md) · [历史训练覆盖](../../../vulsim-artifacts/autopipe-model-calibration/operator-constant-coverage-20261203/coverage.csv)
+- **NTT 固定 RTL 复算。** ASAP7 NTT8×64、16 级、800 ps 的整机面积高估从 50.51% 降至 35.43%，恢复预算联动后为 35.19%。950 ps 亦已完成复算。800 ps 的 15 个 `Mul` 修复后预测仍比逐实例 Yosys 映射面积多 6,045.23 µm²，整机误差使用同配方 GRT 面积。重新生成时压力调度替换了部分候选，前后首选均通过功能仿真。[逐实例差额表](../../../vulsim-artifacts/autopipe-model-calibration/operator-known-bits-20261203/ntt-operators-fixed-period.csv) · [预算、排序与重新生成结果](../../../vulsim-artifacts/autopipe-model-calibration/operator-known-bits-20261203/README.md)
+- **物理补测。** ASAP7 已完成五对常量结构的 150 个正式点，以及一对固定置一数和连续段长度、只变段间距的 30 个正式点。首批五对的发布面积预测逐对重合，宽松端的实测本体面积相差 13.0%–42.6%。首批 150 个点的发布时延有符号偏差为 −6.20%，146 个点低估。段间距对照的实测面积差中位数为 9.02%，直接分项预测 0%，现有归约估计预测 0.64%。[首批正式测点](../../../vulsim-artifacts/autopipe-model-calibration/constant-mul-asap7-20261204/README.md) · [段间距对照](../../../vulsim-artifacts/autopipe-model-calibration/constant-mul-area-candidate-20261204/sealed-pair-summary.json)
+- **面积试算。** 单独重拟合原部分积的共用系数，历史动态独测 WAPE 从 1.54% 升到 19.64%。当前直接分项锚定发布动态系数，复现动态独测的 1.54%，已有 64 位动态窗口组的面积 WAPE 从 60.48% 降到 20.60%。回放中 5 个 NTT 整机测点的面积 WAPE 从 30.10% 降到 17.15%，38 个池的排序和首选全部复现。常量乘法面积乘数另有实验数据，发布对照继续使用清单中的参数。[小算子试算](../../../vulsim-artifacts/autopipe-model-calibration/constant-mul-area-candidate-20261204/direct-work-results.json) · [整机回放](../../../vulsim-artifacts/autopipe-model-calibration/constant-mul-area-candidate-20261204/direct-work-replay.json) · [面积乘数对照](../../../vulsim-artifacts/autopipe-model-calibration/constant-mul-area-candidate-20261204/README.md)
+
+## 发布公式的待复核问题（2026-12-04）
+
+以下问题留待后续复核。基线为当前发布的直接结构系数，周期 `T` 通过截断插值连接紧端和松端平台。结构对照按各自扫描中的 `|setup WNS| ≤ 0.1 × T` 取适合区测点，平台和转折同时参考完整扫描。[发布公式](models.md#共享响应形式) · [结构变量与实测曲线](../../../vulsim-artifacts/autopipe-model-calibration/model-parameter-role-audit-20261204/autopipe-parameter-role-audit.pdf) · [公式输入与实测覆盖索引](../../../vulsim-artifacts/autopipe-model-calibration/model-parameter-role-audit-20261204/feature-index.csv)
+
+- **部分固定位的 Add 及其他常量运算。** Karatsuba256 若干工况的周期误差随已知位评分修复扩大，已定位到带部分已知零位的 Add 717。保留经过语义验证的掩码，优先复核这类 Add 的本体时延和在串联路径上的预算。后续按残差对 Add/ADC、Sub/SBB、ULT/ULE 成对试测，控制进借位、减法操作数顺序和比较阈值。EQ 与数据 Mux 先核验常量比较、单侧常量分支和两侧共享固定位的本体标签，再按可复现偏差决定扩测。[Karatsuba 时延分解](../../../vulsim-artifacts/autopipe-model-calibration/constant-mul-asap7-20261204/karatsuba-timing-breakdown.json)
+- **部分 Mux 面积曲线超出单次单调过渡的表达范围。** ASAP7 24 位 Mux 从 130 到 210 ps 主要发生驱动单元换档，210 到 310 ps 还有缓冲器减少。发布模型约在 264 ps 进入松端平台。130 ps 是正式扫描外的试测点。Nangate45 24 位 Mux 的 GRT 本体面积在 530–605 ps 为 44.69 µm²，675 ps 回升到 46.55 µm²，这些点都在适合区。后续按工艺和结构复核两类变化能否复现，并对照单段过渡与能够表达这些变化的响应。[ASAP7 单元级诊断](../../../vulsim-artifacts/autopipe-model-calibration/direct-structure-step-audit-20261201/findings.md) · [发布模型逐点对照](../../../vulsim-artifacts/autopipe-model-calibration/model-parameter-role-audit-20261204/grt-points.csv.gz)
+- **Compare 的 `eq` 对面积平台差的作用待核对。** ASAP7 等宽、全动态、直接捕获的 32 位 EQ 有 15 个周期的面积同为约 6.167 µm²，发布公式从紧端到松端却上升约 0.65%。Nangate45 同类 32 位 EQ 的两端面积中位数下降约 7.2%。后续分工艺验证 `eq` 是否应直接约束紧、松端平台的面积差，范围先限于这组结构。[EQ 曲线与留出位宽试验](../../../vulsim-artifacts/autopipe-model-calibration/direct-structure-level-direction-audit-20261201/findings.md)
+- **Nangate45 的 17 项 G 转折预测偏早。** 固定 64 位、独立全宽输入和直接捕获时，17 项结构的时延转折中点预测为 1429 ps，实测交点位于 1540–1625 ps。10%–90% 过渡宽度预测为 233 ps，实测插值为 382 ps，预测仍处于采样支持的 205–470 ps 区间。归约项数、深度和路径特征在这组扫描中一起变化，`log_terms` 对转折的独立作用待复核。[主册第 104 页](../../../vulsim-artifacts/autopipe-model-calibration/model-parameter-role-audit-20261204/autopipe-parameter-role-audit.pdf#page=104) · [逐扫描曲线量与采样区间](../../../vulsim-artifacts/autopipe-model-calibration/model-parameter-role-audit-20261204/scan-components.csv)
 
 ## 已发布与备用模型索引
 
@@ -43,7 +58,7 @@
 
 ## 采样与有效标签
 
-- **结构和周期。** 记录算子族、输入位宽、运算位宽、实际保留位和连接关系。对每个登记结构分别在 ASAP7、Nangate45 试测时序边界，再登记紧凑、适合、宽松各 5 个不同请求周期。紧凑档覆盖时序压力，适合档覆盖临界区，宽松档覆盖有余量的平台。保留原请求和预设档位，用实测 setup WNS 与请求周期的比值另行报告三档覆盖。首轮 ASAP7 的 512 位全宽乘法在 3805 ps、4075 ps 分别取得 −1.69 ps、+17.37 ps 的 WNS，达标边界落在预设紧凑档末端。[算术采样矩阵](../../../vulsim-artifacts/autopipe-model-calibration/operators-20261123-v1/matrix.json)
+- **结构和周期。** 记录算子族、输入位宽、运算位宽、实际保留位和连接关系。每个结构在登记的工艺上试测时序边界，再登记紧凑、适合、宽松各 5 个不同请求周期。紧凑档覆盖时序压力，适合档覆盖临界区，宽松档覆盖有余量的平台。保留原请求和预设档位，用实测 setup WNS 与请求周期的比值另行报告三档覆盖。首轮 ASAP7 的 512 位全宽乘法在 3805 ps、4075 ps 分别取得 −1.69 ps、+17.37 ps 的 WNS，达标边界落在预设紧凑档末端。[算术采样矩阵](../../../vulsim-artifacts/autopipe-model-calibration/operators-20261123-v1/matrix.json)
 - **测量身份与计数。** 核对 RTL、工艺、流程版本和配方、驱动与负载、采样外壳、周期、标签阶段及提取合同，用可归属的 GRT 报告建立标签。有完整标签的 setup 违约点也参加拟合。正式覆盖按结构、工艺和请求周期去重，与正式点重合的试测、历史样本和恢复成功的尝试只计一次。保存原报告、失败尝试和恢复出处，物理设置例外单列评估。[标签归属](models.md#数据与标签) · [计数回归](../../../vulsim-artifacts/autopipe-model-calibration/operators-20261123-v1/test_campaign_accounting.py)
 - **采集资源。** 普通任务最多 4 项并行，每项 4 线程、16 GiB。192–384 位乘法最多 2 项并行，每项 8 线程、32 GiB，综合后限时 4 小时。512 位乘法单项运行，16 线程、64 GiB，综合后限时 8 小时。恢复任务从已验证的同配方检查点接续，记录各阶段用时与峰值内存。[首轮控制器与资源配置](../../../vulsim-artifacts/autopipe-model-calibration/operators-20261123-v1/campaign.py)
 

@@ -111,6 +111,7 @@ def select(request_file):
         selection=str(output / 'search/selection.json'),
         model_manifest_sha256=selection['model_manifest_sha256'], numerical_model=selection['numerical_model'],
         g_load_rules=selection['g_load_rules'],
+        operator_known_bit_rules=selection['operator_known_bit_rules'],
         prediction=selection['prediction'], output_reset_values=resets,
         prediction_scope='PIPELINE kernel with boundary registers; excludes other VUL logic',
         VUL_boundary_registers_reused=True, additional_register_cycles=0,

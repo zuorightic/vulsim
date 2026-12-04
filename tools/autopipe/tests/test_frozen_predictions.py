@@ -73,7 +73,7 @@ class FrozenPredictionTests(unittest.TestCase):
         self.assertEqual(set(oracle['expected']), {f['id'] for f in data['fixtures']})
         for fixture in data['fixtures']:
             with self.subTest(candidate=fixture['id']):
-                model = runtime(fixture['platform'])
+                model = runtime(fixture['platform'], propagate_known_bits=False)
                 graph = Graph(fixture['graph'])
                 queries = fixture['owner_queries']
                 kwargs = dict(owner_queries={int(k):v for k,v in queries.items()}) if queries else {}
@@ -121,7 +121,7 @@ class FrozenPredictionTests(unittest.TestCase):
         # Two proposals differ by one float64 ULP. Choosing the other branch
         # changes a real owner's equivalent period by more than 16 ps.
         case = json.loads(gzip.decompress(Path(__file__).with_name('karatsuba_budget.json.gz').read_bytes()))
-        model = runtime('asap7')
+        model = runtime('asap7', propagate_known_bits=False)
         result = model.optimize(Graph(case['graph']), dict(placement=case['placement']), case['state'], case['owners'])
         expected = case['response']
         self.assertEqual(result['best_variant_id'], expected['best'])

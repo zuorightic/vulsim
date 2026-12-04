@@ -7,6 +7,7 @@ from statistics import median
 
 from .workload_final_prices import CachedPrices
 from . import workload_diagnostic
+from .operator_known_bits import bind_operator_known_bits
 
 ROOT = Path(__file__).resolve().parents[2]
 MODELS = ROOT / 'vullib/models/autopipe'
@@ -69,11 +70,12 @@ class Asap7Runtime:
 
 class DirectRuntime:
     """Score compiled owners with frozen direct prices and the existing budget search."""
-    def __init__(self, platform, engine, payload):
+    def __init__(self, platform, engine, payload, *, propagate_known_bits):
         from .direct_structure import DirectPrices
         self.engine = engine
         self.contract = engine.contract
         self.prices = DirectPrices(platform, engine.prices.bundle, payload)
+        self.propagate_known_bits = propagate_known_bits
         # Nangate45 uses its own cells for ordinary Boolean logic.
         self.context = getattr(engine.prices, 'context', nullcontext)
 
@@ -85,6 +87,8 @@ class DirectRuntime:
         if owners['profile_sha256'] != self.prices.profile_sha256:
             raise ValueError('owner platform profile mismatch')
         compiled = bind_reduction_loads(graph, view, state, owners)
+        if self.propagate_known_bits:
+            compiled = bind_operator_known_bits(graph, compiled)
         with self.prices.compiled_regions(compiled) as bound, self.context():
             yield bound
 
@@ -92,7 +96,16 @@ class DirectRuntime:
         with self.bound(graph, view, state, owners) as bound:
             queries = kwargs.get('owner_queries')
             if queries is not None:
+                from .workload_equivalent import request_at
                 overrides = dict(queries)
+                for old, new in zip(owners['operators'], bound['operators'], strict=True):
+                    node = old['node']
+                    if node in overrides and old['query'] != new['query']:
+                        query = overrides[node]
+                        period = query['flow_context']['target_period_ps']
+                        # Archives may supply the exported query plus a local period.
+                        if query == request_at(old['query'], period):
+                            overrides[node] = request_at(new['query'], period)
                 for region in bound['G_regions']:
                     root = region['root']
                     if root in overrides and 'compiled_load' not in overrides[root]:
@@ -116,7 +129,7 @@ class DirectRuntime:
             return result
 
 
-def runtime(platform):
+def runtime(platform, *, propagate_known_bits=True):
     verify_models()
     if platform == 'asap7':
         engine = Asap7Runtime()
@@ -125,4 +138,5 @@ def runtime(platform):
         engine = load_package(MODELS / 'nangate45/package.json')
     else:
         raise ValueError('supported models: asap7, nangate45')
-    return DirectRuntime(platform, engine, read(MODELS / platform / 'direct-structure.json'))
+    return DirectRuntime(platform, engine, read(MODELS / platform / 'direct-structure.json'),
+                         propagate_known_bits=propagate_known_bits)

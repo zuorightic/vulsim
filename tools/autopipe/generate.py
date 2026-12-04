@@ -8,6 +8,7 @@ import subprocess
 import time
 
 from .compiler import verified_build
+from .operator_known_bits import KNOWN_BIT_RULES
 from .resources import ROOT, MODELS, EXAMPLES, read, write, sha, runtime
 from .reduction_loads import G_LOAD_RULES
 from .workload_abcd import static_node, static_cost, static_score
@@ -44,7 +45,7 @@ class Generation:
         self.rt = runtime(args.platform)
         manifest = MODELS / 'manifest.json'
         self.model_identity = dict(model_manifest_sha256=sha(manifest), numerical_model=read(manifest)['numerical_model'],
-                                   g_load_rules=G_LOAD_RULES)
+                                   g_load_rules=G_LOAD_RULES, operator_known_bit_rules=KNOWN_BIT_RULES)
         self.source_request = (EXAMPLES / args.workload / 'request.json' if args.workload else args.source_request).resolve()
         doc = read(self.source_request)
         source = Path(doc['source']['source'])

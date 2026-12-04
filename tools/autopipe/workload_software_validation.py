@@ -30,10 +30,13 @@ def reference(spec, held):
     return dict(y=value & ((1 << spec['result_bits']) - 1))
 
 
-def bench(spec, artifact, L, cycles=96):
+def bench(spec, artifact, L, cycles=96, port_names=None):
     rng = random.Random(73019)
     inputs = spec['inputs']
-    held = {name: 0 for name in inputs}
+    port_names = {} if port_names is None else port_names
+    input_resets = {p['name']: int(p['reset_hex'], 16) for p in artifact['ports'] if p['input']}
+    reset_inputs = {name: input_resets[port_names.get(name, name)] for name in inputs}
+    held = reset_inputs.copy()
     valid = False
     pipe = [(False, reference(spec, held))] * (L - 1)
     outputs = spec.get('outputs', dict(y=spec['result_bits']))
@@ -41,10 +44,11 @@ def bench(spec, artifact, L, cycles=96):
     bindings = ['.clk(clk)', '.rstn(rstn)', '.iv_data(iv_data)', '.iv_wen(iv_wen)', '.ov(ov)']
     for name, width in outputs.items():
         wires.append(f'wire [{width-1}:0] {name};')
-        bindings.append(f'.{name}({name})')
+        bindings.append(f'.{port_names.get(name, name)}({name})')
     for name, width in inputs.items():
         wires.append(f'reg [{width-1}:0] {name}_data=0;reg {name}_wen=0;')
-        bindings += [f'.{name}_data({name}_data)', f'.{name}_wen({name}_wen)']
+        port = port_names.get(name, name)
+        bindings += [f'.{port}_data({name}_data)', f'.{port}_wen({name}_wen)']
     lines = ['module tb;', *wires, 'Workload dut(' + ','.join(bindings) + ');', 'initial begin']
     checks = 0
     for cycle in range(cycles):
@@ -98,7 +102,7 @@ def bench(spec, artifact, L, cycles=96):
         lines += ['@(negedge clk);', f'rstn={int(not reset)};iv_data={int(iv_data)};iv_wen={int(iv_wen)};']
         lines += [f'{name}_data={inputs[name]}\'h{value:x};{name}_wen={int(wen)};' for name, (value, wen) in updates.items()]
         if reset:
-            held = {name: 0 for name in inputs}
+            held = reset_inputs.copy()
             valid = False
             pipe = [(False, reference(spec, held))] * (L - 1)
             expected_valid, expected_y = False, reference(spec, held)
