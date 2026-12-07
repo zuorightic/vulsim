@@ -72,7 +72,7 @@ class OperatorKnownBitsTests(unittest.TestCase):
         prices = runtime('asap7').prices
         old = prices.operator_price(before[299])
         corrected = prices.operator_price(after[299])
-        self.assertAlmostEqual(old['area_um2'], 1592.05, places=2)
-        self.assertAlmostEqual(corrected['area_um2'], 917.51, places=2)
+        self.assertAlmostEqual(old['area_um2'], 963.92, places=2)
+        self.assertAlmostEqual(corrected['area_um2'], 443.70, places=2)
         self.assertEqual(prices.operator_price(before[299]), old)
         self.assertEqual(prices.operator_price(after[299]), corrected)

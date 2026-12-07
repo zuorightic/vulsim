@@ -1,6 +1,6 @@
 # AutoPipe 当前模型的拟合函数与调用合同
 
-正式生成入口使用 `direct-structure-op-prerepair-expanded-g-direct-io-rc1`。ASAP7 和 Nangate45 各有 14 个直接结构响应，选用小算子直接结构版、补测前扩展 G 和 S 的两项直接结构寄存器面积。资源的身份和精度资格由清单给出。[模型清单](../../vullib/models/autopipe/manifest.json)
+正式生成入口使用 `direct-structure-op-prerepair-expanded-g-direct-io-asap7-mul-area-rc2`。ASAP7 和 Nangate45 各有 14 个直接结构响应，包括小算子、补测前扩展 G 和 S 的两项直接结构寄存器面积。ASAP7 Mul 面积包含已验收的压缩树特征。资源的身份和精度资格由清单给出。[模型清单](../../vullib/models/autopipe/manifest.json)
 
 ## 资源与职责
 
@@ -37,6 +37,8 @@ Y = exp((1-h)*ln(tight) + h*ln(loose))
 
 小算子使用动态结果位、已知输入位、有效宽度、进位、部分积保留范围、消费者引脚和寄存器捕获等信息。面积和时延各自有平台与转折区间。Compare 覆盖无符号 `ult`、`ule` 和相等比较 `eq`。局部预算换算的家族范围另见下文。
 
+ASAP7 无符号 Mul 面积从已知位和保留位切片估计压缩树，统计可共同实现的半加器、全加器及未配对的布尔门。对紧端或松端，将三项工作量分别乘以该平台的共享系数，得到直接捕获面积 `P_tree`。设 `r` 为常量 `1` 引入的移位副本占有效部分积的比例。实际负载下的平台面积为 `P_old_actual + r × (P_tree - P_old_direct)`，其中 `P_old_direct` 是旧公式对同一算子直接捕获时的面积，`P_old_actual` 读取实际捕获和消费者。(r=0) 时直接使用旧公式。两端仍按上述转折周期插值。使用范围及固定候选回放见实验归档。[运行时公式](../../tools/autopipe/direct_structure.py) · [特征提取](../../tools/autopipe/mul_compression_area.py) · [独测和整机验收](../../../vulsim-artifacts/autopipe-model-calibration/mul-compressor-order-20261204/README.md)
+
 ### G 归约与融合区域
 
 RTLzz 给出归约根、成员、项与位列。运行时从当前候选的编译图、流水位置和寄存器槽位解析各个 G 输出位所接的同级消费者和直接捕获组。描述符包含归约几何、各类消费者的实接引脚数、被使用的输出位比例、峰值扇出和直接捕获位数等。G 本体、下游消费者本体和捕获寄存器分别归各自的模型计价。[提取当前设计的接线](../../tools/autopipe/reduction_loads.py) · [预测特征与支持的消费者](../../tools/autopipe/direct_structure.py)
@@ -44,6 +46,8 @@ RTLzz 给出归约根、成员、项与位列。运行时从当前候选的编�
 接线提取规则 `compiled-g-pin-loads-v2` 会穿过无符号常量右移、切片和拼接，沿流水位置追踪到有效引脚或捕获位。发布系数对具名、位接线可解析的未登记负载也能使用受载位比例、峰值扇出、捕获位比例和消费者数量。评分中 `G_load_estimates` 给出各区域的消费节点、端口、位段和引脚数，使用通用估价的 G 标记为 `generic_wiring_accuracy_pending`。新类型的物理精度可用 G 本体测量验证。门输入数和消费者专属系数的拟合对照见[实际负载验证与系数选择](release-candidate-20261202.md#实际负载补测与系数选择)。
 
 软件回放与正常编译使用同一运行时。一次预算搜索中，接线描述只绑定一次，不同的局部周期共用该描述。类型专用特征覆盖 add、adc、sub、mul、not、shl、reduction、mux，其余可解析类型使用通用接线特征。不同接线可能得到相同统计量，例如下游 Sub 对侧操作数补零范围不同而 G 实接引脚相同。
+
+ASAP7 无符号 G 的时延特征按 RTLzz 发出的有序归约项估计左结合前缀宽度。末项有效宽度大于前缀时，按当前综合配方建模为前缀压缩树接独立末级加法。沿实际消费与捕获位求出相对融合结构的逻辑深度、进位深度与负载路径差额，再输入原时延响应。归约依然整体计价一次。已验证范围和外推资格见模型清单与独测记录。[时延特征](../../tools/autopipe/reduction_timing.py) · [物理与整机验收](../../../vulsim-artifacts/autopipe-model-calibration/g-split-timing-calibration-20261205/README.md)
 
 ### S 状态、控制与 shared
 

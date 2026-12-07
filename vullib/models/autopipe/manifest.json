@@ -1,6 +1,6 @@
 {
   "schema": "autopipe-direct-structure-rc-v1",
-  "numerical_model": "direct-structure-op-prerepair-expanded-g-direct-io-rc1",
+  "numerical_model": "direct-structure-op-expanded-g-direct-io-asap7-mul-area-g-timing-rc3",
   "ASAP7_response_sha256": "de067c6983fe92eb7b5771b014f7881483bc2be06a5f70eddd3bc521208bc575",
   "full_D_ready": false,
   "model_refitted": true,
@@ -16,7 +16,7 @@
     "profiles/asap7.json": "f9d3e71d377d0fef70b66e43828186962caa04fcec31b8f78ad8760c5459f1c7",
     "profiles/nangate45.json": "e3adefb4440f6dbcf84c84dad87c0da4bcac5c2e5ade81792c9a8aab18caf728",
     "workloads.json": "f6d3ecbe631c208c5efd67868d6a8da12250a5db9f7eb3f66ab2e749559d72ff",
-    "asap7/direct-structure.json": "939ac7a24e88971086920ba45e45e7dcbf9b7d9b8e7aa3708b8bde62bcdd37be",
+    "asap7/direct-structure.json": "f999b952fd2bd3a3df08ff2badc016d539e429f6722c2b8f818ab67b6da9aeef",
     "nangate45/direct-structure.json": "bff2277d33055c0c0e645763ca57b066c07db1e59fb628492a919ad900fa4f92"
   },
   "qualification": "diagnostic_only",
@@ -39,6 +39,8 @@
   },
   "selection_sources_sha256": {
     "direct_operator_and_S": "ca66da1ce1d018fb1caccf828696b9d7af24521efe7188b2ad950e91b2444cae",
-    "prerepair_expanded_G": "42fa9ed4869ebf26dc232a49d2da65a58ff32ced8e0c7b8a241f53819f8038a4"
+    "prerepair_expanded_G": "42fa9ed4869ebf26dc232a49d2da65a58ff32ced8e0c7b8a241f53819f8038a4",
+    "asap7_mul_compression_area": "ba49919f395d0b74646d4fef49f6f422ec13f06a4737dced68585cca91321cd7",
+    "asap7_g_final_adder_timing": "1f8c717be01bcc2b762ebdaa502336ff23cc59646833c8745e629f24a5b59be3"
   }
 }

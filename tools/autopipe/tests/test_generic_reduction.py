@@ -2,7 +2,7 @@ import copy
 import math
 import unittest
 
-from tools.autopipe.direct_structure import reduction_features, reduction_load_statistics
+from tools.autopipe.direct_structure import curve, parameters, reduction_features, reduction_load_statistics
 from tools.autopipe.resources import runtime
 
 
@@ -79,6 +79,24 @@ class GenericReductionTests(unittest.TestCase):
         legacy = copy.deepcopy(local)
         del legacy['loads'][0]['declared_width']
         self.assertEqual(reduction_load_statistics(legacy), stats)
+
+    def test_separate_final_adder_below_declared_width(self):
+        terms = [[[source, bit, bit] for bit in range(width)]
+                 for source, width in enumerate((17, 20, 24, 32))]
+        for platform in ('asap7', 'nangate45'):
+            prices = runtime(platform).prices
+            for ordered, separate in ((terms, True), (terms[-1:] + terms[:-1], False)):
+                with self.subTest(platform=platform, separate=separate):
+                    local = dict(output_bits=64, terms=ordered, loads=[], consumers=[],
+                                 direct_captures=[list(range(32))])
+                    baseline = {key: curve(1200, parameters(prices.models['G'][key], desc))
+                                for key, desc in reduction_features(local).items()}
+                    result = prices.reduction_price(dict(target_ps=1200, compiled_load=local))
+                    self.assertEqual(result['area_um2'], baseline['area_um2'])
+                    if platform == 'asap7' and separate:
+                        self.assertGreater(result['delay_ps'], baseline['delay_ps'])
+                    else:
+                        self.assertEqual(result['delay_ps'], baseline['delay_ps'])
 
 
 if __name__ == '__main__':

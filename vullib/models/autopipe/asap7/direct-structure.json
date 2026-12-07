@@ -2,6 +2,7 @@
   "schema": "autopipe-direct-structure-v1",
   "platform": "asap7",
   "profile_sha256": "f9d3e71d377d0fef70b66e43828186962caa04fcec31b8f78ad8760c5459f1c7",
+  "g_delay_structure": "unsigned-final-adder-v1",
   "source": {
     "operator_and_S_source_sha256": "ca66da1ce1d018fb1caccf828696b9d7af24521efe7188b2ad950e91b2444cae",
     "G_source_sha256": "42fa9ed4869ebf26dc232a49d2da65a58ff32ced8e0c7b8a241f53819f8038a4"
@@ -3285,5 +3286,26 @@
         ]
       }
     }
+  },
+  "mul_compression_area": {
+    "features": [
+      "half_area",
+      "full_area",
+      "other_area"
+    ],
+    "additive": [
+      [
+        1.2596827989122803,
+        1.3332317881736084
+      ],
+      [
+        1.5933756732886433,
+        1.464162184611023
+      ],
+      [
+        0.8979635925224407,
+        0.6418949736854251
+      ]
+    ]
   }
 }

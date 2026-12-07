@@ -11,6 +11,7 @@ import re
 
 import numpy as np
 
+from . import mul_compression_area, reduction_timing
 from . import prospective_cell_cover, transition_incidence_features_v10 as reductions
 from . import workload_diagnostic as diagnostic
 from .nangate45_pipeline import ASAP7_COVER
@@ -210,6 +211,20 @@ class DirectPrices:
                 payload['profile_sha256'] != self.profile_sha256):
             raise ValueError('direct structural model/profile mismatch')
         self.models = payload['models']
+        g_delay_structure = payload.get('g_delay_structure')
+        if g_delay_structure is not None and (platform != 'asap7' or
+                                               g_delay_structure != 'unsigned-final-adder-v1'):
+            raise ValueError('invalid G timing structure')
+        self.g_separate_final_adder = g_delay_structure is not None
+        self.mul_compression_area = None
+        compression = payload.get('mul_compression_area')
+        if compression is not None:
+            coefficients = np.asarray(compression['additive'], dtype=float)
+            if (platform != 'asap7' or compression['features'] != list(mul_compression_area.FEATURE_KEYS)
+                    or coefficients.shape != (3, 2) or not np.all(np.isfinite(coefficients))
+                    or np.any(coefficients <= 0)):
+                raise ValueError('invalid Mul compression area response')
+            self.mul_compression_area = coefficients
         expected = {**dict.fromkeys(set(FAMILIES.values()) | {'G'}, set(METRICS)), 'S': set(BANKS)}
         if {k: set(m) for k, m in self.models.items()} != expected:
             raise ValueError('incomplete direct structural response families')
@@ -218,16 +233,44 @@ class DirectPrices:
         self._g = lru_cache(maxsize=2048)(self._reduction_parameters)
 
     def _operator_parameters(self, encoded):
-        value = operator_features(json.loads(encoded))
+        local = json.loads(encoded)
+        value = operator_features(local)
         if value is None:
             return None
         family, features = value
-        return [parameters(self.models[family][k], features[k]) for k in METRICS]
+        model = self.models[family]
+        response = [parameters(model[k], features[k]) for k in METRICS]
+        if self.mul_compression_area is not None and family == 'Mul':
+            response[1] = self._mul_area_parameters(local, features['area_um2'][0], response[1])
+        return response
+
+    def _mul_area_parameters(self, local, work, original):
+        spec = local['producer']
+        copied = mul_compression_area.copied_partial_products(spec)
+        if not copied:
+            return original
+        levels = np.asarray(mul_compression_area.area_work(spec)) @ self.mul_compression_area
+        width = spec['value_width']
+        direct_capture = dict(producer=spec, consumers=[], captures=[
+            dict(banks=1, declared_width=width, result_bit_map=list(range(width)))])
+        copy_fraction = copied / work['retained_terms']
+        if direct_capture != local or copy_fraction != 1.:
+            direct = original
+            if direct_capture != local:
+                descriptor = operator_features(direct_capture)[1]['area_um2']
+                direct = parameters(self.models['Mul']['area_um2'], descriptor)
+            levels = np.array(original[2:]) + copy_fraction * (levels - np.array(direct[2:]))
+        tight, loose = map(float, levels)
+        if min(tight, loose) <= 0:
+            return original
+        return original[0], original[1], tight, loose
 
     def _reduction_parameters(self, encoded):
         local = json.loads(encoded)
         stats = reduction_load_statistics(local)
         features = reduction_features(local, stats)
+        if self.g_separate_final_adder:
+            features['delay_ps'] = reduction_timing.final_adder_features(local, features['delay_ps'])
         return [parameters(self.models['G'][k], features[k]) for k in METRICS], stats
 
     @contextmanager

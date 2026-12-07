@@ -1,5 +1,5 @@
 {
-  "oracle": "provisional-direct-op-prerepair-g-direct-s-20261202-v1",
+  "oracle": "provisional-direct-op-prerepair-g-with-asap7-final-adder-timing",
   "fixture_sha256": "c3a622a5380b57a9777345732e2560f1419e41fb12f9cd332c0500a5cb6e8c8b",
   "expected": {
     "asap7-mac32-L2-T950-D": {
@@ -55,8 +55,8 @@
     "asap7-mul128-L2-T1200-D": {
       "status": "diagnostic_complete",
       "target_met": false,
-      "critical_required_ps": 1223.0627048092515,
-      "violation_ps": 23.0627048092515,
+      "critical_required_ps": 1516.7533610781927,
+      "violation_ps": 316.7533610781927,
       "total_area_um2": 9968.424876137731,
       "comb_area_um2": 8237.90323283141,
       "stages": [
@@ -68,9 +68,9 @@
         },
         {
           "stage": 1,
-          "comb_delay_ps": 1017.7458718092516,
+          "comb_delay_ps": 1311.4365280781929,
           "boundary_ps": 155.31683299999986,
-          "required_ps": 1223.0627048092515
+          "required_ps": 1516.7533610781927
         }
       ],
       "port_required_ps": 339.27806875000016,
@@ -93,9 +93,9 @@
         },
         {
           "stage": 1,
-          "comb_delay_ps": 631.6244297698979,
+          "comb_delay_ps": 974.9836924973255,
           "boundary_ps": 147.7647705000004,
-          "required_ps": 829.3892002698983
+          "required_ps": 1172.748462997326
         },
         {
           "stage": 2,
@@ -230,8 +230,8 @@
       "target_met": false,
       "critical_required_ps": 1330.568993192238,
       "violation_ps": 530.5689931922379,
-      "total_area_um2": 28107.90593897867,
-      "comb_area_um2": 19386.796215677747,
+      "total_area_um2": 21758.27738719633,
+      "comb_area_um2": 13136.982296096545,
       "stages": [
         {
           "stage": 0,
