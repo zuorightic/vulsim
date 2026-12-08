@@ -93,7 +93,7 @@ class GenericReductionTests(unittest.TestCase):
                                 for key, desc in reduction_features(local).items()}
                     result = prices.reduction_price(dict(target_ps=1200, compiled_load=local))
                     self.assertEqual(result['area_um2'], baseline['area_um2'])
-                    if platform == 'asap7' and separate:
+                    if separate:
                         self.assertGreater(result['delay_ps'], baseline['delay_ps'])
                     else:
                         self.assertEqual(result['delay_ps'], baseline['delay_ps'])

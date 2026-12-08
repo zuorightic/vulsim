@@ -2,6 +2,7 @@
 from contextlib import contextmanager, nullcontext
 import hashlib
 import json
+import math
 from pathlib import Path
 from statistics import median
 
@@ -75,6 +76,14 @@ class DirectRuntime:
         self.engine = engine
         self.contract = engine.contract
         self.prices = DirectPrices(platform, engine.prices.bundle, payload)
+        data_boundary = payload.get('effective_data_boundary_ps')
+        if data_boundary is not None:
+            bank = self.prices.bundle['S']
+            reserve = bank['joint_reserve_ps']
+            if (platform != 'nangate45' or set(data_boundary) != set(bank['data_boundary_ps'])
+                    or not all(math.isfinite(value) and value > reserve for value in data_boundary.values())):
+                raise ValueError('invalid data-path boundary')
+            self.prices.bundle['data_path_boundary_ps'] = {key:value-reserve for key,value in data_boundary.items()}
         self.propagate_known_bits = propagate_known_bits
         # Nangate45 uses its own cells for ordinary Boolean logic.
         self.context = getattr(engine.prices, 'context', nullcontext)

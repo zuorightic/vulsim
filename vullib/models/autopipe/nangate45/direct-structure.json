@@ -3285,5 +3285,50 @@
         ]
       }
     }
+  },
+  "g_bounded_tail_delay": {
+    "coefficients": [
+      0.9924408309488689,
+      0.969428437579536,
+      1.0525163014042538,
+      9.20226012851488e-15,
+      0.08561435773150909,
+      0.719350656108253
+    ],
+    "version": "unsigned-prefix-width-v1"
+  },
+  "effective_data_boundary_ps": {
+    "input_service->native_state": 295.88099999999986,
+    "native_state->native_state": 242.58299999999986,
+    "native_state->external_state": 190.7270000000002
+  },
+  "mul_compression_area": {
+    "features": [
+      "half_area",
+      "full_area",
+      "other_area"
+    ],
+    "additive": [
+      [
+        1.0316659344411514,
+        0.9605664457050986
+      ],
+      [
+        1.115082159766693,
+        0.8993750404642603
+      ],
+      [
+        1.0635341104900091,
+        1.008589164376645
+      ]
+    ],
+    "cell_areas": {
+      "half_cuts": 2.66,
+      "full_cuts": 4.256,
+      "unpaired_xor": 1.596,
+      "unpaired_and": 1.064,
+      "unpaired_or": 1.064,
+      "unpaired_not": 0.532
+    }
   }
 }

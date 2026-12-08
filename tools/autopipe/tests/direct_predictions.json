@@ -1,5 +1,5 @@
 {
-  "oracle": "provisional-direct-op-prerepair-g-with-asap7-final-adder-timing",
+  "oracle": "Frozen experimental overlays, ng45-joint-20261208",
   "fixture_sha256": "c3a622a5380b57a9777345732e2560f1419e41fb12f9cd332c0500a5cb6e8c8b",
   "expected": {
     "asap7-mac32-L2-T950-D": {
@@ -336,23 +336,23 @@
     },
     "nangate45-mac32-L2-T1500-D": {
       "status": "diagnostic_complete",
-      "target_met": false,
-      "critical_required_ps": 1523.1067233224094,
-      "violation_ps": 23.10672332240938,
+      "target_met": true,
+      "critical_required_ps": 1405.1187233224093,
+      "violation_ps": 0.0,
       "total_area_um2": 10959.86643893227,
       "comb_area_um2": 7417.825804015636,
       "stages": [
         {
           "stage": 0,
           "comb_delay_ps": 1109.2377233224095,
-          "boundary_ps": 266.68525,
-          "required_ps": 1523.1067233224094
+          "boundary_ps": 148.69724999999994,
+          "required_ps": 1405.1187233224093
         },
         {
           "stage": 1,
           "comb_delay_ps": 831.9663201651052,
-          "boundary_ps": 177.02925000000022,
-          "required_ps": 1156.1793201651053
+          "boundary_ps": 43.543250000000285,
+          "required_ps": 1022.6933201651054
         }
       ],
       "port_required_ps": 480.5403124999999,
@@ -362,22 +362,22 @@
     "nangate45-add512-L2-T850-D": {
       "status": "diagnostic_complete",
       "target_met": false,
-      "critical_required_ps": 1209.7468182489697,
-      "violation_ps": 359.7468182489697,
+      "critical_required_ps": 1091.7588182489696,
+      "violation_ps": 241.75881824896965,
       "total_area_um2": 33902.98204279837,
       "comb_area_um2": 13725.849619456692,
       "stages": [
         {
           "stage": 0,
           "comb_delay_ps": 795.8778182489698,
-          "boundary_ps": 266.68525,
-          "required_ps": 1209.7468182489697
+          "boundary_ps": 148.69724999999994,
+          "required_ps": 1091.7588182489696
         },
         {
           "stage": 1,
           "comb_delay_ps": 0.0,
-          "boundary_ps": 177.02925000000022,
-          "required_ps": 324.21300000000014
+          "boundary_ps": 43.543250000000285,
+          "required_ps": 318.8174504514993
         }
       ],
       "port_required_ps": 480.5403124999999,
@@ -387,22 +387,22 @@
     "nangate45-mul128-L2-T1850-D": {
       "status": "diagnostic_complete",
       "target_met": false,
-      "critical_required_ps": 1867.247405086978,
-      "violation_ps": 17.247405086978006,
+      "critical_required_ps": 1902.2905984348965,
+      "violation_ps": 52.29059843489654,
       "total_area_um2": 118487.85231942867,
       "comb_area_um2": 104500.72047037243,
       "stages": [
         {
           "stage": 0,
           "comb_delay_ps": 1453.378405086978,
-          "boundary_ps": 266.68525,
-          "required_ps": 1867.247405086978
+          "boundary_ps": 148.69724999999994,
+          "required_ps": 1749.259405086978
         },
         {
           "stage": 1,
-          "comb_delay_ps": 1470.5606500757458,
-          "boundary_ps": 177.02925000000022,
-          "required_ps": 1794.773650075746
+          "comb_delay_ps": 1711.5635984348962,
+          "boundary_ps": 43.543250000000285,
+          "required_ps": 1902.2905984348965
         }
       ],
       "port_required_ps": 480.5403124999999,
@@ -437,22 +437,22 @@
     "nangate45-add512-L2-T850-C": {
       "status": "diagnostic_complete",
       "target_met": false,
-      "critical_required_ps": 1211.3160714126318,
-      "violation_ps": 361.3160714126318,
+      "critical_required_ps": 1093.3280714126317,
+      "violation_ps": 243.32807141263174,
       "total_area_um2": 32631.68342878844,
       "comb_area_um2": 12464.171355725384,
       "stages": [
         {
           "stage": 0,
           "comb_delay_ps": 797.4470714126318,
-          "boundary_ps": 266.68525,
-          "required_ps": 1211.3160714126318
+          "boundary_ps": 148.69724999999994,
+          "required_ps": 1093.3280714126317
         },
         {
           "stage": 1,
           "comb_delay_ps": 0.0,
-          "boundary_ps": 177.02925000000022,
-          "required_ps": 324.21300000000014
+          "boundary_ps": 43.543250000000285,
+          "required_ps": 318.8174504514993
         }
       ],
       "port_required_ps": 480.5403124999999,

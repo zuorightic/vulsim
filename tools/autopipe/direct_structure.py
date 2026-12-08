@@ -216,15 +216,31 @@ class DirectPrices:
                                                g_delay_structure != 'unsigned-final-adder-v1'):
             raise ValueError('invalid G timing structure')
         self.g_separate_final_adder = g_delay_structure is not None
+        tail = payload.get('g_bounded_tail_delay')
+        self.g_tail_coefficients = None
+        if tail is not None:
+            coefficients = np.asarray(tail['coefficients'], dtype=float)
+            if (platform != 'nangate45' or tail['version'] != 'unsigned-prefix-width-v1'
+                    or coefficients.shape != (6,) or not np.all(np.isfinite(coefficients))
+                    or np.any(coefficients < 0)):
+                raise ValueError('invalid G bounded tail response')
+            self.g_tail_coefficients = coefficients.reshape(2, 3)
         self.mul_compression_area = None
+        self.mul_cell_areas = None
         compression = payload.get('mul_compression_area')
         if compression is not None:
             coefficients = np.asarray(compression['additive'], dtype=float)
-            if (platform != 'asap7' or compression['features'] != list(mul_compression_area.FEATURE_KEYS)
+            if (compression['features'] != list(mul_compression_area.FEATURE_KEYS)
                     or coefficients.shape != (3, 2) or not np.all(np.isfinite(coefficients))
                     or np.any(coefficients <= 0)):
                 raise ValueError('invalid Mul compression area response')
             self.mul_compression_area = coefficients
+            if platform == 'nangate45':
+                cell_areas = compression.get('cell_areas', {})
+                if (set(cell_areas) != set(mul_compression_area.CUTS)
+                        or not all(math.isfinite(area) and area > 0 for area in cell_areas.values())):
+                    raise ValueError('invalid Nangate45 Mul compression cell areas')
+                self.mul_cell_areas = cell_areas
         expected = {**dict.fromkeys(set(FAMILIES.values()) | {'G'}, set(METRICS)), 'S': set(BANKS)}
         if {k: set(m) for k, m in self.models.items()} != expected:
             raise ValueError('incomplete direct structural response families')
@@ -249,7 +265,7 @@ class DirectPrices:
         copied = mul_compression_area.copied_partial_products(spec)
         if not copied:
             return original
-        levels = np.asarray(mul_compression_area.area_work(spec)) @ self.mul_compression_area
+        levels = np.asarray(mul_compression_area.area_work(spec, self.mul_cell_areas)) @ self.mul_compression_area
         width = spec['value_width']
         direct_capture = dict(producer=spec, consumers=[], captures=[
             dict(banks=1, declared_width=width, result_bit_map=list(range(width)))])
@@ -271,7 +287,23 @@ class DirectPrices:
         features = reduction_features(local, stats)
         if self.g_separate_final_adder:
             features['delay_ps'] = reduction_timing.final_adder_features(local, features['delay_ps'])
-        return [parameters(self.models['G'][k], features[k]) for k in METRICS], stats
+        response = [parameters(self.models['G'][k], features[k]) for k in METRICS]
+        if self.g_tail_coefficients is not None:
+            delay = features['delay_ps']
+            revised = reduction_timing.final_adder_features(local, delay, bound_unsigned_sum=True)
+            if revised is not delay:
+                base = np.asarray(response[0])
+                changed = np.asarray(parameters(self.models['G']['delay_ps'], revised))
+                connections = sum(token.startswith('p') for load in local['loads']
+                                  for arg in load['args'] for token in arg)
+                density = connections / local['output_bits']
+                direct, decay = self.g_tail_coefficients
+                weight = direct / (1. + decay * density)
+                begin = base[0] * (changed[0] / base[0]) ** weight[0]
+                width = (base[1] - base[0]) * ((changed[1] - changed[0]) / (base[1] - base[0])) ** weight[0]
+                response[0] = tuple(map(float, np.r_[begin, begin + width,
+                                                   base[2:] * (changed[2:] / base[2:]) ** weight[1:]]))
+        return response, stats
 
     @contextmanager
     def compiled_regions(self, owners):

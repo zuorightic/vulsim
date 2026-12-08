@@ -1,4 +1,4 @@
-"""Structure features for the ASAP7 multiplier area response."""
+"""Structure features for the unsigned multiplier area response."""
 from bisect import bisect_left
 from functools import lru_cache
 
@@ -34,11 +34,11 @@ def layout(spec, side):
 
 
 @lru_cache(maxsize=256)
-def _area_work(operands, low, bits):
+def _compression_counts(operands, low, bits):
     shift = sum(item[3] for item in operands)
     prefix = min(low + bits - shift, sum(item[0] for item in operands))
     if prefix <= 0 or any(not item[0] for item in operands):
-        return 0., 0., 0.
+        return dict.fromkeys(CUTS, 0)
     graph = Circuit()
 
     def make_operand(item, side):
@@ -55,11 +55,14 @@ def _area_work(operands, low, bits):
                 for offset in shifts] for column in range(prefix)]
     native, _ = graph.compress(columns)
     outputs = [native[i - shift] if 0 <= i - shift < len(native) else 0 for i in range(low, low + bits)]
-    work = graph.work(outputs)
-    return (work['half_cuts'] * CUTS['half_cuts'], work['full_cuts'] * CUTS['full_cuts'],
-            weighted(work, OTHER_CELLS))
+    return graph.work(outputs)
 
 
-def area_work(spec):
+def area_work(spec, cell_areas=None):
     operands = tuple(sorted((layout(spec, side) for side in OPERANDS), reverse=True))
-    return _area_work(operands, spec['result_lo'], spec['value_width'])
+    work = _compression_counts(operands, spec['result_lo'], spec['value_width'])
+    if cell_areas is None:
+        return (work['half_cuts'] * CUTS['half_cuts'], work['full_cuts'] * CUTS['full_cuts'],
+                weighted(work, OTHER_CELLS))
+    other = sum(work[key] * cell_areas[key] for key in OTHER_CELLS)
+    return work['half_cuts'] * cell_areas['half_cuts'], work['full_cuts'] * cell_areas['full_cuts'], other

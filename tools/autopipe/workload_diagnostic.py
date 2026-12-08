@@ -369,7 +369,7 @@ def evaluate(graph,view,state,owners,prices,*,static_cal=False,owner_queries=Non
         S=state_price(bundle,projection,sum(area.values()),direct_areas=prices.state_areas(projection))
     else:
         S=state_price(bundle,projection,sum(area.values()))
-    boundaries=bundle['S']['data_boundary_ps'];complete=[]
+    boundaries=bundle.get('data_path_boundary_ps', bundle['S']['data_boundary_ps']);complete=[]
     for stage,d in enumerate(stages):
         boundary=boundaries['native_state->external_state'] if stage==L-1 else boundaries['input_service->native_state'] if stage==0 else boundaries['native_state->native_state']
         checks=[d+boundary]+[c['required_ps'] for c in S['controls'] if c['stage']==stage]

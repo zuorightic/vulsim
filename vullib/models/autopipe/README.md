@@ -1,6 +1,6 @@
 # AutoPipe 模型资源
 
-正式入口使用 `manifest.json` 登记的发布候选。ASAP7 和 Nangate45 分别加载本工艺的 14 个直接结构响应，包括五族小算子的时延和面积、补测前扩展 G 的时延和面积、输入服务及外部输出捕获寄存器的面积。生成记录包含 `numerical_model` 和 `model_manifest_sha256`。[发布候选清单](manifest.json)
+正式入口使用 `manifest.json` 登记的发布候选。ASAP7 和 Nangate45 分别加载本工艺的 14 个直接结构响应，包括五族小算子的时延和面积、G 的时延和面积、输入服务及外部输出捕获寄存器的面积。两种工艺各有 Mul 压缩树面积参数，Nangate45 的直接结构资源还包含独立末级 G 时延系数和数据路径边界。生成记录包含 `numerical_model` 和 `model_manifest_sha256`。[发布候选清单](manifest.json)
 
 | 资源 | 用途 |
 | --- | --- |

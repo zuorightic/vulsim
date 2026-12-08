@@ -19,6 +19,15 @@ def operand(width, index=None, literal=None):
 
 
 class OperatorKnownBitsTests(unittest.TestCase):
+    def test_deep_scoring_dependency_chain(self):
+        depth = 2048
+        nodes = [node(i, 8, 'wire', operand(8, i + 1)) for i in range(depth)]
+        nodes.append(node(depth, 8, 'add', operand(8, literal=0xef), operand(8, literal=1)))
+        graph = Graph(dict(version='prospective-workload-graph-v1', nodes=nodes, ports=[]))
+        facts = KnownBits(graph)
+        self.assertEqual(facts.result(0), (0x0f, 0xf0))
+        self.assertEqual(facts.result(1), (0x0f, 0xf0))
+
     def test_product_high_word_is_dynamic(self):
         nodes = [
             node(0, 32, 'input'), node(1, 32, 'input'),

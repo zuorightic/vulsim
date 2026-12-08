@@ -5,7 +5,7 @@ from .prospective_logic import Circuit
 from .transition_incidence_features_v10 import path_load_work
 
 
-def final_adder_features(local, descriptor):
+def final_adder_features(local, descriptor, *, bound_unsigned_sum=False):
     width = local['output_bits']
     terms = local['terms']
     widths = [max(column for _, _, column in term) + 1 for term in terms]
@@ -14,7 +14,11 @@ def final_adder_features(local, descriptor):
         prefix_width = min(width, max(prefix_width, operand_width) + 1)
     # The left-associated sum reaches alumacc after width reduction. In the
     # calibrated flow a widened reference to the prefix can prevent fusion.
-    if prefix_width >= widths[-1]:
+    limit = widths[-1]
+    if bound_unsigned_sum:
+        bound = sum(1 << column for term in terms for _, _, column in term)
+        limit = min(width, bound.bit_length())
+    if prefix_width >= limit:
         return descriptor
 
     observed = {bit for bank in local['direct_captures'] for bit in bank}

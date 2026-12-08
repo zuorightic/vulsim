@@ -6,6 +6,8 @@ from .workload_demand import ARITHMETIC, WIRE
 
 KNOWN_BIT_RULES = 'compiled-operator-known-bits-v1'
 COMPARE = {'ult', 'ule', 'eq', 'ugt', 'uge', 'ne'}
+BITWISE = {'and', 'or', 'xor', 'not'}
+SHIFT = {'shl', 'shr'}
 
 
 def mask(width):
@@ -40,18 +42,49 @@ class KnownBits:
         return 'zero' if zeros & 1 else 'one' if ones & 1 else 'dynamic'
 
     def result(self, index):
-        if index not in self.cache:
-            node = self.nodes[index]
-            zeros, ones = (int(node[f'known_{bit}_hex'], 16) for bit in ('zero', 'one'))
-            limit = mask(node['width'])
-            if not node['constant'] and not any(arg['signed'] for arg in node['operands']):
-                new_zeros, new_ones = self.infer(node)
-                zeros |= new_zeros
-                ones |= new_ones
-            if zeros & ones & limit:
-                raise ValueError(f'conflicting scoring facts at node {index}')
-            self.cache[index] = zeros & limit, ones & limit
+        if index in self.cache:
+            return self.cache[index]
+        pending = [(index, self._evaluate(index))]
+        visiting = {index}
+        while pending:
+            current, evaluation = pending[-1]
+            for source in evaluation:
+                if source is None or source in self.cache:
+                    continue
+                if source in visiting:
+                    raise ValueError(f'cyclic scoring dependency at node {source}')
+                pending.append((source, self._evaluate(source)))
+                visiting.add(source)
+                break
+            else:
+                pending.pop()
+                visiting.remove(current)
         return self.cache[index]
+
+    def _evaluate(self, index):
+        """Request missing dependencies before applying the node's transfer rule."""
+        node = self.nodes[index]
+        zeros, ones = (int(node[f'known_{bit}_hex'], 16) for bit in ('zero', 'one'))
+        limit = mask(node['width'])
+        op, args = node['operation'], node['operands']
+        if not node['constant'] and not any(arg['signed'] for arg in args):
+            if op in SHIFT:
+                data, amount = args
+                yield amount['node']
+                if self._shift_amount(amount) is not None:
+                    yield data['node']
+            elif op in WIRE | BITWISE | ARITHMETIC | COMPARE:
+                yield from (arg['node'] for arg in args)
+            new_zeros, new_ones = self.infer(node)
+            zeros |= new_zeros
+            ones |= new_ones
+        if zeros & ones & limit:
+            raise ValueError(f'conflicting scoring facts at node {index}')
+        self.cache[index] = zeros & limit, ones & limit
+
+    def _shift_amount(self, operand):
+        zeros, ones = self.operand(operand)
+        return ones if (zeros | ones) == mask(operand['width']) else None
 
     def infer(self, node):
         op, width, args = node['operation'], node['width'], node['operands']
@@ -69,19 +102,19 @@ class KnownBits:
                 zeros = (zeros << arg['width']) | az
                 ones = (ones << arg['width']) | ao
             return zeros, ones
-        if op in ('shl', 'shr'):
+        if op in SHIFT:
             data, amount = args
-            az, ao = self.operand(amount)
-            if az | ao != mask(amount['width']):
+            shift = self._shift_amount(amount)
+            if shift is None:
                 return 0, 0
             zeros, ones = self.operand(data)
             zeros |= ~mask(data['width'])
             if op == 'shr':
-                shift = min(ao, data['width'])
+                shift = min(shift, data['width'])
                 return (zeros >> shift) & limit, ones >> shift
-            shift = min(ao, width)
+            shift = min(shift, width)
             return ((zeros << shift) | mask(shift)) & limit, ones << shift
-        if op in ('and', 'or', 'xor', 'not'):
+        if op in BITWISE:
             az, ao = self.operand(args[0])
             az |= limit & ~mask(args[0]['width'])
             if op == 'not':

@@ -17,6 +17,22 @@ from tools.autopipe.workload_demand import Graph
 
 
 class FrozenPredictionTests(unittest.TestCase):
+    def test_nangate45_constant_mul_area_on_frozen_bit_patterns(self):
+        prices = runtime('nangate45').prices
+        flow = dict(target_platform='nangate45', profile_sha256=prices.profile_sha256,
+                    evaluation_stage='grt', target_period_ps=2045, abc_target_ps=2045)
+        for constant, expected in ((0x1000003fffff, 7590.723605570553),
+                                   (0x155555555555, 9999.107375467705)):
+            with self.subTest(constant=hex(constant)):
+                producer = dict(operation='mul', lhs_width=88, rhs_width=45, arithmetic_width=133,
+                                result_lo=88, result_width=45, value_width=45, status='none',
+                                lhs_zero_hex='0x0', lhs_one_hex='0x0', rhs_one_hex=hex(constant),
+                                rhs_zero_hex=hex(((1 << 45) - 1) ^ constant), carry='zero', capture_banks=1)
+                captures = [dict(banks=1, declared_width=45, result_bit_map=list(range(45)))]
+                query = dict(version='arithmetic-workload-query-v2', flow_context=flow,
+                             local_context=dict(producer=producer, consumers=[], captures=captures))
+                self.assertAlmostEqual(prices.operator_price(query)['area_um2'], expected, places=7)
+
     def test_asap7_diagnostic_sub_and_compare_boundary(self):
         contract = runtime('asap7').contract
         for name in ('Sub', 'Compare'):

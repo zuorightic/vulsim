@@ -127,7 +127,7 @@ def timing_problem(graph,view,state,owners,baseline,bundle):
                      for j in sorted(sources) if placement[i]==placement[j]]
     fixed={i:p['delay_ps'] for i,p in prices.items() if i not in dynamic}
     groups=dict(enumerate(placement));endpoints=[];reserve=baseline['S']['reserve_ps']
-    boundaries=bundle['S']['data_boundary_ps'];target=owners['target_ps']
+    boundaries=bundle.get('data_path_boundary_ps', bundle['S']['data_boundary_ps']);target=owners['target_ps']
     for slot in state['slots']:
         if slot['valid'] or not slot['variable_bits']:continue
         stage=slot['stage']-1;i=slot['origin']
