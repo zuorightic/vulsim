@@ -167,15 +167,14 @@ class Generation:
             weights = {n['id']:static_node(graph, n) for n in graph.nodes}
             units = read(native / 'scheduling-units.json')['units']
             placements = balanced(raw, units, self.args.latency, weights, stage_fractions)
-            if not self.transactions:
-                try:
-                    depth = depth_schedule(raw, units, self.args.latency, weights)
-                except ValueError as error:
-                    if 'depth cannot fill' not in str(error) and 'arithmetic-empty stage' not in str(error):
-                        raise
-                else:
-                    if depth not in placements:
-                        placements.append(depth)
+            try:
+                depth = depth_schedule(raw, units, self.args.latency, weights)
+            except ValueError as error:
+                if 'depth cannot fill' not in str(error) and 'arithmetic-empty stage' not in str(error):
+                    raise
+            else:
+                if depth not in placements:
+                    placements.append(depth)
             rows = self.rows(native, number, grammar)
             balanced_rows = self.rows(self.export(block, limb, placements), number, grammar, 'balanced_static')
             rows.extend(balanced_rows)

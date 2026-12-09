@@ -4,12 +4,21 @@
 #include <coroutine>
 #include <cstddef>
 #include <cstdint>
+#include <cinttypes>
+#include <cstdio>
+#include <cstdlib>
 #include <optional>
 #include <stdexcept>
 #include <string>
 #include <utility>
 
 namespace vulstorage {
+
+inline void pipelineTaskEvent(const char* pipeline, const char* event, uint64_t cycle,
+                              uint64_t start, uint64_t wake) {
+    std::fprintf(stderr, "PIPELINE_TASK %s %s cycle=%" PRIu64 " start=%" PRIu64 " wake=%" PRIu64 "\n",
+                 pipeline, event, cycle, start, wake);
+}
 
 class PipelineTask {
 public:
@@ -39,13 +48,17 @@ public:
 
     bool pending() const noexcept { return bool(handle_); }
 
-    void resume(uint64_t cycle) {
+    void resume(uint64_t cycle, const char* tracing, uint64_t start) {
         if (!handle_ || cycle < handle_.promise().wake) return;
         handle_.promise().cycle = cycle;
+        if (tracing) pipelineTaskEvent(tracing, "resume", cycle, start, handle_.promise().wake);
         handle_.resume();
         if (handle_.done()) {
             handle_.destroy();
             handle_ = {};
+            if (tracing) pipelineTaskEvent(tracing, "release", cycle, start, cycle);
+        } else if (tracing) {
+            pipelineTaskEvent(tracing, "suspend", cycle, start, handle_.promise().wake);
         }
     }
 
@@ -79,14 +92,19 @@ class PipelineTaskQueue {
         std::optional<Body> body;
         Output output{};
         PipelineTask task;
+        uint64_t start = 0;
     };
 
     std::array<Instance, Latency> instances_{};
     uint64_t cycle_ = 0;
     size_t head_ = 0;
     bool executed_ = false;
+    const char* tracing_;
 
 public:
+    explicit PipelineTaskQueue(const char* name)
+        : tracing_(std::getenv("VUL_PIPELINE_TASK_TRACE") ? name : nullptr) {}
+
     void execute(bool valid, auto&& start, auto&& publish) {
         if (executed_) return;
         executed_ = true;
@@ -94,10 +112,14 @@ public:
             auto& instance = instances_[head_];
             instance.output = {};
             instance.task = start(instance.body.emplace(), instance.output, cycle_);
+            instance.start = cycle_;
+            if (tracing_) pipelineTaskEvent(tracing_, "start", cycle_, cycle_, cycle_);
         }
         // Run older instances first, using the same Execute cycle for every stage.
-        for (size_t offset = 1; offset <= Latency; ++offset)
-            instances_[(head_ + offset) % Latency].task.resume(cycle_);
+        for (size_t offset = 1; offset <= Latency; ++offset) {
+            auto& instance = instances_[(head_ + offset) % Latency];
+            instance.task.resume(cycle_, tracing_, instance.start);
+        }
 
         const auto& due = instances_[(head_ + 1) % Latency];
         if (due.task.pending()) throw std::logic_error("PIPELINE exceeded its declared latency");
@@ -114,6 +136,8 @@ public:
 
     void reset() {
         for (auto& instance : instances_) {
+            if (tracing_ && instance.task.pending())
+                pipelineTaskEvent(tracing_, "cancel", cycle_, instance.start, cycle_);
             instance.task = {};
             instance.body.reset();
         }

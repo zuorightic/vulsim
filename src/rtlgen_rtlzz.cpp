@@ -108,6 +108,12 @@ LogicRTLResult appendLogicRTL(
             error.ok = false;
             error.error = "Pipeline '" + unit.name + "' in " + module.simClassName() + ": " + compiled.error;
             error.error += "\nPipeline source: " + unit.declaration_loc.file + ":" + std::to_string(unit.declaration_loc.line);
+            for (const auto& request : unit.requests) {
+                const auto& location = request.location;
+                error.error += "\nFixed request '" + request.port + "' stage " + std::to_string(request.stage) +
+                    " at " + location.file + ":" + std::to_string(location.line) + ":" +
+                    std::to_string(location.column);
+            }
             error.error_debug_codelines = std::move(compiled.error_debug_codelines);
             error.error_signal_debug_text = std::move(compiled.error_signal_debug_text);
             error.error_signal_names = std::move(compiled.error_signal_names);
@@ -149,6 +155,14 @@ LogicRTLResult appendLogicRTL(
             if (relative) line.replace(begin, end - begin, std::to_string(relative + offset + 1));
         }
         pipeline_debug.push_back("pipeline: " + unit.name + " latency=" + std::to_string(unit.latency) + " internal_stages=" + std::to_string(unit.latency - 1) + "\n");
+        for (const auto& call : unit.requests) {
+            const auto& location = call.location;
+            std::ostringstream report;
+            report << "transaction call=" << call.port << " stage=" << call.stage
+                   << " reserve=" << call.reserve << " at " << location.file << ':'
+                   << location.line << ':' << location.column << '\n';
+            pipeline_debug.push_back(report.str());
+        }
         for (const auto& [port, stage] : unit.fixed_port_stages)
             pipeline_debug.push_back("transaction port=" + port + " stage=" + std::to_string(stage + 1) + "\n");
         pipeline_debug.insert(pipeline_debug.end(), compiled.debug_codelines.begin(), compiled.debug_codelines.end());

@@ -137,10 +137,13 @@ RTLzzLogicRTLResult generateAutoPipeline(
             for (const auto& [port, stage] : unit.fixed_port_stages) port_stages[port] = stage;
             llvm::json::Array transactions;
             for (const auto& call : unit.requests) {
+                llvm::json::Array branches;
+                for (auto branch : call.branches) branches.push_back(branch);
                 transactions.push_back(llvm::json::Object{
                     {"port", call.port},
                     {"valid_port", "__vul_transaction___vul_transaction_valid_" + call.port},
                     {"stage", call.stage}, {"reserve_ratio", call.reserve},
+                    {"branches", std::move(branches)},
                     {"location", call.location.file + ":" + std::to_string(call.location.line) + ":" +
                                  std::to_string(call.location.column)}
                 });

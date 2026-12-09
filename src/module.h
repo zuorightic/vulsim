@@ -136,18 +136,19 @@ struct VulPipelineRequestSite {
     vector<string> arguments;
     VulDebugLoc location;
     std::pair<size_t, size_t> begin;
+    std::pair<size_t, size_t> callee;
     std::pair<size_t, size_t> end;
 };
 
 struct VulTempPipelineRequest : VulPipelineRequestSite {
     string stage_expression;
     string reserve_literal;
-    bool at_top_level;
 };
 
 struct VulStaticPipelineRequest : VulPipelineRequestSite {
     int stage;
     double reserve;
+    vector<int64_t> branches;
 };
 
 struct VulTempPipeline {
@@ -168,6 +169,9 @@ struct VulStaticPipeline {
 
 vector<string> rewritePipelineRequests(const VulStaticPipeline& pipe,
     const std::function<string(const VulStaticPipelineRequest&)>& replace);
+string describePipelineRequest(const VulStaticPipeline& pipe, const VulStaticPipelineRequest& request);
+bool mutuallyExclusivePipelineRequests(const VulStaticPipelineRequest& first,
+                                       const VulStaticPipelineRequest& second);
 
 struct VulTempRegister {
     VulRegisterRole role = VulRegisterRole::Ordinary;

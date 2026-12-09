@@ -252,10 +252,10 @@ public:
             request.arguments = call.args;
             request.location = context.toDebugLoc({call_origin.line, call_origin.column + call_pos.column});
             request.begin = {marker.entry.pos.line, marker.entry.pos.column};
+            request.callee = {call_pos.line, call_pos.column};
             request.end = {marker.end.line, marker.end.column};
             request.stage_expression = marker.entry.args[0];
             request.reserve_literal = marker.entry.args[1];
-            request.at_top_level = marker.at_top_level;
             pipe.requests.push_back(std::move(request));
         }
         context.temp.pipelines.push_back(std::move(pipe));

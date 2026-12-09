@@ -590,12 +590,26 @@ MacroEntry parseMacroFragment(const std::string &text, LinePosition origin) {
     return entries.front();
 }
 
+std::string maskCppLiterals(std::string text) {
+    for (size_t pos = 0; pos < text.size();) {
+        const auto end = skipLiteralIfAt(text, pos);
+        if (end == pos) {
+            ++pos;
+            continue;
+        }
+        while (pos < end) {
+            if (text[pos] != '\n') text[pos] = ' ';
+            ++pos;
+        }
+    }
+    return text;
+}
+
 std::vector<StatementMacro> findStatementMacros(const std::vector<std::string>& code,
                                                 const std::string& name) {
     const auto flat = flattenCodeWithoutPreprocessorLines(code);
     const auto& text = flat.text;
     std::vector<StatementMacro> result;
-    size_t braces = 0;
     size_t grouping = 0;
     for (size_t pos = 0; pos < text.size();) {
         const size_t after_literal = skipLiteralIfAt(text, pos);
@@ -608,8 +622,6 @@ std::vector<StatementMacro> findStatementMacros(const std::vector<std::string>& 
             (pos > 0 && isIdentChar(text[pos - 1])) ||
             (end_name < text.size() && isIdentChar(text[end_name]))) {
             const char token = text[pos];
-            if (token == '{') ++braces;
-            if (token == '}' && braces > 0) --braces;
             if (token == '(' || token == '[') ++grouping;
             if ((token == ')' || token == ']') && grouping > 0) --grouping;
             ++pos;
@@ -632,7 +644,7 @@ std::vector<StatementMacro> findStatementMacros(const std::vector<std::string>& 
         if (grouping || (!starts_statement && previous != ')' && previous != ':' && !after_else))
             throw VulException(name + " must annotate a standalone statement at " + locStr(flat.pos, pos));
         result.push_back({parseMacroFragment(text.substr(pos, close + 1 - pos), flat.pos[pos]),
-                          flat.pos[end], braces == 0 && starts_statement});
+                          flat.pos[end]});
         pos = end + 1;
     }
     return result;

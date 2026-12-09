@@ -37,7 +37,11 @@ void staticalizeTicks(InstantiationContext &ctx);
 void staticalizeConnections(InstantiationContext &ctx);
 
 string joinCode(const vector<string> &lines);
-vector<std::pair<size_t, string>> transactionCallIndices(string text, const string &name);
+vector<std::pair<size_t, string>> transactionCallIndices(string text, const string &name,
+                                                        bool unqualified_only = false);
 string activeConstexprCode(string text, const VulStaticConfigLib &config);
+string pipelineRequestCode(const VulStaticPipeline& pipe, vector<size_t>& line_starts);
+void classifyPipelineRequests(VulStaticPipeline& pipe, const string& source, const string& text,
+                              const vector<size_t>& line_starts);
 
 } // namespace vulmodule::detail

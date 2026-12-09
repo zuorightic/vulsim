@@ -35,7 +35,14 @@ def stage_reservations(graph, calls, latency, period_ps):
         return set()
 
     def maximum(rows):
-        roots = [predicate(ports[call['valid_port']]['nodes'][0]) for call in rows]
+        def enabled(call):
+            result = predicate(ports[call['valid_port']]['nodes'][0])
+            for branch in call.get('branches', ()):
+                condition = ('input', -abs(branch))
+                result = ('and', result, condition if branch > 0 else ('not', condition))
+            return result
+
+        roots = [enabled(call) for call in rows]
         variables = sorted(set().union(*map(leaves, roots)))
         if len(variables) > 12:
             return rows

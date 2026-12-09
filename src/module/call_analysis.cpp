@@ -46,6 +46,34 @@ void detectRequestCallInLogicBlocks(VulStaticModuleInstance &module_instance) {
             }
         }
     }
+    for (auto& pipe : module_instance.pipelines) {
+        if (valid_function_names.empty()) continue;
+        vector<size_t> line_starts;
+        const auto source = vulmodule::detail::pipelineRequestCode(pipe, line_starts);
+        if (pipe.requests.empty() && std::none_of(valid_function_names.begin(), valid_function_names.end(),
+                [&](const auto& entry) {
+                    return !vulmodule::detail::transactionCallIndices(source, entry.first, true).empty();
+                })) continue;
+        const auto text = vulmodule::detail::activeConstexprCode(
+            source, module_instance.connection_config);
+        vulmodule::detail::classifyPipelineRequests(pipe, source, text, line_starts);
+        for (const auto& entry : valid_function_names) {
+            const auto& name = entry.first;
+            for (const auto& [offset, index] : vulmodule::detail::transactionCallIndices(text, name, true)) {
+                const bool annotated = index.empty() && std::any_of(pipe.requests.begin(), pipe.requests.end(),
+                    [&](const auto& site) {
+                        return site.port == name && offset == line_starts.at(site.callee.first) + site.callee.second;
+                    });
+                if (annotated) continue;
+                const auto line = std::upper_bound(line_starts.begin(), line_starts.end(), offset) - line_starts.begin() - 1;
+                const auto& origin = pipe.codelines_debug.at(line);
+                const auto location = origin.file + ":" + std::to_string(origin.line) + ":" +
+                                      std::to_string(origin.column + offset - line_starts[line]);
+                throw VulException("Transaction call '" + name + "' in PIPELINE '" + pipe.name +
+                                   "' requires a fixed-stage REQUEST annotation at " + location);
+            }
+        }
+    }
 }
 
 namespace vulmodule::detail {
@@ -79,26 +107,19 @@ size_t balancedEnd(const string &text, size_t start, char open, char close) {
     }
     throw VulException("Unbalanced constexpr conditional in transaction analysis");
 }
-string maskQuotedText(string text) {
-    // Ignore names in literal text; retain offsets for source diagnostics.
-    for (size_t i = 0; i < text.size(); ++i) {
-        if (text[i] != '"' && text[i] != '\'') continue;
-        const char quote = text[i]; text[i++] = ' ';
-        for (; i < text.size(); ++i) {
-            const char c = text[i]; text[i] = c == '\n' ? '\n' : ' ';
-            if (c == '\\') { if (++i < text.size()) text[i] = ' '; }
-            else if (c == quote) break;
-        }
-    }
-    return text;
-}
 } // namespace
 
-vector<std::pair<size_t, string>> transactionCallIndices(string text, const string &name) {
-    text = maskQuotedText(std::move(text));
+vector<std::pair<size_t, string>> transactionCallIndices(string text, const string &name, bool unqualified_only) {
+    text = cppparse::maskCppLiterals(std::move(text));
     vector<std::pair<size_t, string>> out;
     const std::regex identifier("\\b" + name + "\\b");
     for (std::sregex_iterator it(text.begin(), text.end(), identifier), end; it != end; ++it) {
+        const size_t offset = it->position();
+        const auto prefix = unqualified_only && offset > 0
+            ? text.find_last_not_of(" \t\r\n", offset - 1) : string::npos;
+        if (prefix != string::npos && (text[prefix] == '.' ||
+            (prefix > 0 && (text.compare(prefix - 1, 2, "->") == 0 ||
+                            text.compare(prefix - 1, 2, "::") == 0)))) continue;
         size_t position = it->position() + it->length();
         position = text.find_first_not_of(" \t\r\n", position);
         if (position == string::npos) continue;
@@ -152,9 +173,83 @@ size_t statementEnd(const string &text, size_t position) {
 }
 } // namespace
 
+void classifyPipelineRequests(VulStaticPipeline& pipe, const string& source, const string& text,
+                              const vector<size_t>& line_starts) {
+    // Remove statically discarded markers while keeping every surviving source coordinate.
+    std::erase_if(pipe.requests, [&](const auto& request) {
+        const auto position = line_starts.at(request.callee.first) + request.callee.second;
+        if (text.compare(position, request.port.size(), request.port) == 0) return false;
+        for (size_t line = request.begin.first; line <= request.end.first; ++line) {
+            auto& code = pipe.codelines.at(line);
+            const size_t begin = line == request.begin.first ? request.begin.second : 0;
+            const size_t end = line == request.end.first ? request.end.second : code.size();
+            std::fill(code.begin() + begin, code.begin() + end, ' ');
+        }
+        return true;
+    });
+    if (pipe.requests.empty()) return;
+    vector<size_t> positions;
+    positions.reserve(pipe.requests.size());
+    for (const auto& request : pipe.requests) {
+        const auto position = line_starts.at(request.callee.first) + request.callee.second;
+        positions.push_back(position);
+    }
+
+    // Use the original control structure so removing an if constexpr does not change which if owns an else.
+    const string searchable = cppparse::maskCppLiterals(source);
+    const auto reachable = cppparse::maskCppLiterals(text);
+    const std::regex unsupported_body(R"(\b(?:(for|while|switch)\s*\(|(do)\b))");
+    for (std::sregex_iterator it(reachable.begin(), reachable.end(), unsupported_body), end; it != end; ++it) {
+        const size_t after_keyword = it->position() + it->length();
+        const size_t body = (*it)[2].matched ? after_keyword :
+            balancedEnd(reachable, after_keyword - 1, '(', ')') + 1;
+        if (std::none_of(positions.begin(), positions.end(), [&](auto position) { return position >= body; }))
+            continue;
+        const size_t end_body = statementEnd(reachable, body);
+        for (size_t index = 0; index < positions.size(); ++index) {
+            if (positions[index] < body || positions[index] >= end_body) continue;
+            throw VulException("Fixed-stage REQUEST is unsupported inside '" +
+                               (it->str(1) + it->str(2)) + "': " +
+                               describePipelineRequest(pipe, pipe.requests[index]));
+        }
+    }
+    const std::regex repeated_control(R"(\b(for|while|do|goto|switch)\b)");
+    if (!std::regex_search(searchable, repeated_control)) {
+        const std::regex conditional(R"(\bif\s*(?:constexpr\s*)?\()");
+        for (std::sregex_iterator it(searchable.begin(), searchable.end(), conditional), end; it != end; ++it) {
+            const auto start = static_cast<size_t>(it->position());
+            const auto open = start + it->length() - 1;
+            const auto then_start = balancedEnd(searchable, open, '(', ')') + 1;
+            const auto then_end = statementEnd(searchable, then_start);
+            const auto next = searchable.find_first_not_of(" \t\r\n", then_end);
+            if (next == string::npos || !keywordAt(searchable, next, "else")) continue;
+            const auto else_end = statementEnd(searchable, next + 4);
+            const auto branch = static_cast<int64_t>(start + 1);
+            for (size_t index = 0; index < positions.size(); ++index) {
+                const auto position = positions[index];
+                if (position >= then_start && position < then_end)
+                    pipe.requests[index].branches.push_back(branch);
+                else if (position >= next + 4 && position < else_end)
+                    pipe.requests[index].branches.push_back(-branch);
+            }
+        }
+    }
+
+    for (size_t j = 1; j < pipe.requests.size(); ++j) {
+        const auto& next = pipe.requests[j];
+        for (size_t i = 0; i < j; ++i) {
+            const auto& previous = pipe.requests[i];
+            if (previous.stage <= next.stage || mutuallyExclusivePipelineRequests(previous, next)) continue;
+            throw VulException("Fixed-stage request order moves backwards from " +
+                               describePipelineRequest(pipe, previous) + " to " +
+                               describePipelineRequest(pipe, next));
+        }
+    }
+}
+
 string activeConstexprCode(string text, const VulStaticConfigLib &config) {
     const std::regex pattern(R"(\bif\s+constexpr\s*\()");
-    const string searchable = maskQuotedText(text);
+    const string searchable = cppparse::maskCppLiterals(text);
     std::smatch match;
     size_t search = 0;
     while (search < text.size()) {

@@ -88,8 +88,11 @@ void emitTransactionPipeline(ModuleGenContext& ctx, const VulStaticPipeline& pip
     decl.push_back(output_locals);
     vulDebugAppendLines(decl, ctx.decl_private_field_debug, coroutineBody(pipe), pipe.codelines_debug);
     decl.push_back("}\n};\n");
-    decl.push_back("vulstorage::PipelineTaskQueue<" + scope + ", " + output + ", " +
-                   std::to_string(pipe.latency) + "> " + queue + ";\n");
+    std::ostringstream queue_decl;
+    queue_decl << "vulstorage::PipelineTaskQueue<" << scope << ", " << output << ", " << pipe.latency
+               << "> " << queue << '{' << std::quoted(ctx.mod.concatInstancePath("::", true) + "." + pipe.name)
+               << "};\n";
+    decl.push_back(queue_decl.str());
     decl.push_back("void " + prefix + "_execute() {\n");
     decl.push_back(queue + ".execute(" + input_valid + ",\n");
     decl.push_back("[&](auto& __vul_scope, auto& __vul_result, uint64_t __vul_cycle) {\n");

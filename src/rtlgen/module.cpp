@@ -20,6 +20,7 @@
 #include "debugmap.hpp"
 #include <algorithm>
 #include <cctype>
+#include <set>
 
 namespace rtlgen {
 using namespace detail;
@@ -27,7 +28,9 @@ namespace {
 
 void emitPipelineRequests(RTLGenContext& ctx, PipelineRTLUnit& unit,
                           const VulStaticPipeline& pipe, vector<string>& initializers) {
+    std::set<string> ports;
     for (const auto& call : pipe.requests) {
+        if (!ports.insert(call.port).second) continue;
         const auto& request = ctx.module.requests.at(call.port);
         auto add_port = [&](const string& wire, const string& type, bool input) {
             const string port = "__vul_transaction_" + wire;

@@ -1,15 +1,34 @@
-#include "module.h"
+#include "detail.hpp"
 
 #include <sstream>
+
+string describePipelineRequest(const VulStaticPipeline& pipe, const VulStaticPipelineRequest& request) {
+    const auto& loc = request.location;
+    return "PIPELINE '" + pipe.name + "' REQUEST '" + request.port + "' stage " +
+        std::to_string(request.stage) + " at " + loc.file + ":" + std::to_string(loc.line) + ":" +
+        std::to_string(loc.column);
+}
+
+bool mutuallyExclusivePipelineRequests(const VulStaticPipelineRequest& first,
+                                       const VulStaticPipelineRequest& second) {
+    return std::any_of(first.branches.begin(), first.branches.end(), [&](auto branch) {
+        return std::find(second.branches.begin(), second.branches.end(), -branch) != second.branches.end();
+    });
+}
+
+string vulmodule::detail::pipelineRequestCode(const VulStaticPipeline& pipe, vector<size_t>& line_starts) {
+    string text;
+    for (const auto& line : pipe.codelines) {
+        line_starts.push_back(text.size());
+        text += line + "\n";
+    }
+    return text;
+}
 
 vector<string> rewritePipelineRequests(const VulStaticPipeline& pipe,
     const std::function<string(const VulStaticPipelineRequest&)>& replace) {
     vector<size_t> starts;
-    string text;
-    for (const auto& line : pipe.codelines) {
-        starts.push_back(text.size());
-        text += line + "\n";
-    }
+    string text = vulmodule::detail::pipelineRequestCode(pipe, starts);
     for (auto it = pipe.requests.rbegin(); it != pipe.requests.rend(); ++it) {
         const auto& request = *it;
         const auto start = starts.at(request.begin.first) + request.begin.second;

@@ -72,6 +72,36 @@ VULSim `8cf5845`，RTLzz `e461d2c`。两个工作区在采样前均干净，RC5 
 
 对 `req2=0.2` 档的选中 RTL，使用 Yosys 将两个模块映射到 Nangate45 typical Liberty，再用 OpenSTA 在 `1.0 ns` 理想时钟下检查。`req1` 的采样路径上 `ARG` 到 `RESP` 为 `887.7 ps`，已经超出该处的 `200 ps` 预留。包含服务状态捕获的整条路径 slack 为 `−120.0 ps`。`req2` 路径从 `ARG` 到接收寄存器 `D` 为 `39.8 ps`，整条路径 slack 为 `−105.2 ps`。全设计最差 slack 为 `−785.3 ps`，落在第 2 级的乘法。该测量使用映射后网表和单元时延。布局布线与寄生参数验收仍属后续工作。映射脚本、时序脚本和原始报告位于 `build/transaction-pipeline-baseline/mapped-sta/`。
 
+## 事务与后端的交叉验证
+
+固定 `PIPELINE` 源码、请求级、输入轨迹和预留，分别让 `req1` 返回 `3 × x + 1` 与 `x XOR 85`。两个服务分别执行 C++ 协程、原生 RTL、ASAP7 AutoPipe 和 Nangate45 AutoPipe，逐拍对照各自的参考。服务替换后的 `RESP` 和有效输出符合新函数，两个请求保持在第 1、3 级，空拍与复位轨迹一致。固定工艺后，两种服务得到相同的阶段预算、核心预测、算术放置及核心 RTL。RTL 比较忽略生成器记录源码路径的注释。ASAP7 在 `1000 ps` 下选中整乘，核心预测周期为 `993.12 ps`。同目标下 Nangate45 也选中整乘，核心预测周期为 `1280.06 ps`。[交叉回归](../../regression/generator_transaction_pipeline.py)
+
+对两种服务和两种乘法结构，使用 ASAP7 RVT TC、NLDM、固定 `52 µm × 52 µm` 芯片边界、`1000 ps` 时钟运行 ORFS 到全局布线。四组 RTL 的 Verilator 逐拍参考均通过。物理顶层保留事务核心和真实服务，省去用于仿真互校的纯计算流水线。面积包含核心、服务及控制，时序使用全局布线估算寄生参数。
+
+| `req1` 服务 | 乘法结构 | Setup WNS (ps) | Hold WNS (ps) | 标准单元面积 (µm²) |
+| --- | --- | ---: | ---: | ---: |
+| `3 × x + 1` | 整乘 | +27.25 | +48.72 | 371.22 |
+| `3 × x + 1` | 8 位分块 | −0.17 | +48.38 | 428.42 |
+| `x XOR 85` | 整乘 | +1.15 | +48.46 | 348.80 |
+| `x XOR 85` | 8 位分块 | +4.54 | +48.34 | 401.62 |
+
+另在 STA 探针中用 `keep` 保留端口路径。乘加服务的 `req1` 采样路径从 `ARG` 到 `RESP` 为 `392.2 ps`，超出原来的 `200 ps` 预留。XOR 服务的响应网名被映射合并，采样路径从 `ARG` 到服务响应记录寄存器 `D` 为 `64.3 ps`。两种服务的 `req2` 采样路径从 `ARG` 到接收寄存器 `D` 分别为 `43.1 ps` 和 `44.7 ps`。这几段的时延由对应路径报告中的时刻差取得。
+
+乘加服务按实测将 `req1` 的预留调到 `0.45`，在 `1000 ps` 下给第 1 级留下 `550 ps` 内部预算。AutoPipe 仍选整乘，重跑后的逐拍参考通过，保留端口网名的全局布线探针得到 `+7.29 ps` setup WNS。强制 8 位分块的乘加服务在 `1050 ps` 下复验，`req1` 仍用 `0.45` 预留，RTL 逐拍参考通过，全局布线的 setup WNS 为 `+11.32 ps`，hold WNS 为 `+48.01 ps`。原始 `0.2` 档、调整预留档的 RTL、约束和后端报告均存于 `/home/zyrv/vulsim-artifacts/transaction-pipeline-asap7-20261209/`。
+
+对乘加服务在固定级 1、3、两处预留均为 `0.2` 的同一用例，普通原生 `PIPELINE` 保留整乘，内部计算由 RTLzz 静态放置。Python `--method C` 用静态代价在整乘和 8 位分块中选中后者。用 ASAP7 模型复算这个静态选择，预测周期为 `1243.74 ps`，核心面积为 `273.70 µm²`。D 在同一结构范围内选中整乘，预测值分别为 `993.12 ps` 和 `222.24 µm²`。普通原生 RTL、嵌回 VUL 后的 C 核心和 D 选中的 RTL 均通过相同的逐拍参考。D 所选整乘的全局布线时序见上表。C 的选型结果和逐拍日志位于 `build/transaction-pipeline-stage-gaps/asap7-static-comparison/selection.json` 和 `build/transaction-pipeline-stage-gaps/asap7-static-replay.log`。
+
+## 第 3.2～3.5 节验收
+
+| 节 | 验证结果 |
+| --- | --- |
+| 3.2 前端与约束 | 两个生成入口共用调用点和连接检查，覆盖裸调用、嵌套标注、越界、逆序、循环内调用、重复驱动及未连接端口。动态条件内的逆序调用报告生产和消费两处位置。允许同一物理端口在同级互斥分支调用，跨级调用仍按重叠实例检查。 |
+| 3.3 逐拍仿真 | 与独立参考核对连续流、空拍、同拍响应、条件请求、复位取消和重启。`VUL_PIPELINE_TASK_TRACE=1` 记录协程生命周期，开启后功能轨迹一致。 |
+| 3.4 普通 RTL | 同拍因果和跨级多消费者用例通过 C++、原生 RTL、CIRCT 逐拍对照。多步计算用例的输入同时用于第 1 级请求和后续计算，原生放置报告记录其两级内部寄存器，`req2` 仍在第 3 级。另在乘加用例中只把 `req2` 预留从 `0.2` 改为 `0.4`，两次原生 RTL 去掉源码注释后完全一致，逐拍轨迹也一致。 |
+| 3.5 联合搜索 | 验证整乘、8 位乘法分块、8 位加法分段和候选放置。两种预留改变局部报价周期，串行和互斥请求分别按求和及最大值核算。VUL 和独立 Python 的同源 D 选型得到相同预测、放置和 RTL 哈希。ASAP7 与 Nangate45 的服务交换回归均通过。 |
+
+生成入口的回归命令为 `VUL_REGRESSION_CIRCT=1 python3 -Bu regression/generator_transaction_pipeline.py`。纯计算与原有事务入口复跑 `generator_pipeline.py`、`generator_rtl_baseline.py`、`generator_scheduling_connectivity.py` 与 `generator_autopipe.py`。AutoPipe 模型单元回归为 `python3 -B -m unittest discover -s tools/autopipe/tests`。
+
 ## 复现最小对照
 
 从仓库根目录运行。生成与仿真日志及逐拍 CSV 写入 `build/transaction-pipeline-baseline/`。

@@ -350,9 +350,15 @@ void validateModuleConnections(const VulStaticModuleInstance &original) {
                 }
             }
             if (!connected) {
+                std::string call_sites;
+                for (const auto& pipe : child.pipelines) {
+                    for (const auto& request : pipe.requests) {
+                        if (request.port == req_name) call_sites += "\n" + describePipelineRequest(pipe, request);
+                    }
+                }
                 throw VulException(
                     scope + ": child request port '" + child_name + "." + req_name +
-                    "' is not connected"
+                    "' is not connected" + call_sites
                 );
             }
         }

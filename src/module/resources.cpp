@@ -80,8 +80,6 @@ void staticalizeResources(InstantiationContext &ctx) {
         result.endpoints = pipe.endpoints;
         result.codelines = pipe.codelines;
         result.codelines_debug = pipe.codelines_debug;
-        const VulTempPipelineRequest* previous_request = nullptr;
-        ConfigRealValue previous_stage = 0;
         for (const auto& request : pipe.requests) {
             VulErrorContextGuard request_location{request.location.file + ":" +
                 std::to_string(request.location.line) + ":" + std::to_string(request.location.column)};
@@ -104,14 +102,6 @@ void staticalizeResources(InstantiationContext &ctx) {
                 throw VulException("AT_STAGE requires a scalar REQUEST without handshake: " + request.port);
             if (request.arguments.size() != signature.param_order.size())
                 throw VulException("Wrong number of arguments to REQUEST '" + request.port + "'");
-            if (request.at_top_level) {
-                if (stage < previous_stage)
-                    throw VulException("REQUEST '" + request.port + "' at stage " + std::to_string(stage) +
-                        " follows '" + previous_request->port + "' at stage " + std::to_string(previous_stage) +
-                        " (line " + std::to_string(previous_request->location.line) + ")");
-                previous_stage = stage;
-                previous_request = &request;
-            }
             result.requests.push_back({request, static_cast<int>(stage), reserve});
         }
         instance.pipelines.push_back(std::move(result));

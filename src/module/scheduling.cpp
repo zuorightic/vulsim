@@ -84,7 +84,8 @@ void setupUpdateSequence(shared_ptr<VulStaticModuleInstance> &top) {
         if (out.empty()) throw VulException("No connected service found for " + inst->concatInstancePath("::", true) + "." + port);
         return out;
     };
-    unordered_map<uint64_t, vector<uint64_t>> logic_block_call_graph;
+    struct CallEdge { uint64_t target; string site; };
+    unordered_map<uint64_t, vector<CallEdge>> logic_block_call_graph;
     auto scan = [&](const shared_ptr<VulStaticModuleInstance> &inst, uint64_t source, const vector<string> &lines, uint32_t slot, const VulDebugLocs &locations) {
         auto config = inst->connection_config;
         config["IDX"] = slot;
@@ -122,14 +123,27 @@ void setupUpdateSequence(shared_ptr<VulStaticModuleInstance> &top) {
                     }
                 }
                 auto &edges = logic_block_call_graph[source];
-                edges.insert(edges.end(), targets.begin(), targets.end());
+                for (auto target : targets) edges.push_back({target, "call '" + name + "'" + location});
             }
         }
     };
     for (const auto &[id, inst] : instance_id_map) {
         for (const auto& pipe : inst->pipelines) {
-            if (!pipe.requests.empty())
-                scan(inst, uint64_t(id) << 32, pipe.codelines, 0, pipe.codelines_debug);
+            if (pipe.requests.empty()) continue;
+            auto& edges = logic_block_call_graph[uint64_t(id) << 32];
+            std::map<string, vector<const VulStaticPipelineRequest*>> sites_by_port;
+            for (const auto& request : pipe.requests) {
+                auto& sites = sites_by_port[request.port];
+                const bool exclusive = !sites.empty() && std::all_of(sites.begin(), sites.end(), [&](const auto* other) {
+                    return request.stage == other->stage && mutuallyExclusivePipelineRequests(request, *other);
+                });
+                sites.push_back(&request);
+                if (exclusive) continue;
+                const string site = describePipelineRequest(pipe, request);
+                VulErrorContextGuard call_guard(site);
+                for (auto target : resolve(inst, request.port, 0, false, {}))
+                    edges.push_back({target, site});
+            }
         }
         for (const auto &tick : inst->tick_blocks) {
             const uint64_t source = uint64_t(id) << 32;
@@ -138,7 +152,8 @@ void setupUpdateSequence(shared_ptr<VulStaticModuleInstance> &top) {
             if (inst->module_name == "TestMain") for (const auto &call : tick.call_requests) {
                 for (uint32_t idx = 0; idx < inst->requests.at(call.port).array_size; ++idx) {
                     auto result = resolve(inst, call.port, idx, false, {});
-                    logic_block_call_graph[source].insert(logic_block_call_graph[source].end(), result.begin(), result.end());
+                    for (auto target : result)
+                        logic_block_call_graph[source].push_back({target, "TestMain request '" + call.port + "'"});
                 }
             }
         }
@@ -146,27 +161,33 @@ void setupUpdateSequence(shared_ptr<VulStaticModuleInstance> &top) {
     for (const auto &[id, node] : service_nodes) scan(instance_id_map.at(id >> 32), id, node.logic->codelines, node.index, node.logic->codelines_debug);
     unordered_map<VulInstanceID, vector<uint64_t>> instance_tick_to_lb_call_graph;
     unordered_map<uint64_t, VulInstanceID> logic_block_id_to_instance_id;
+    unordered_map<uint64_t, string> service_call_sites;
     for (const auto &[instid, inst] : instance_id_map) {
-        std::set<uint64_t> active, visited;
+        std::set<uint64_t> active;
+        unordered_map<uint64_t, string> visited;
         vector<uint64_t> path;
-        std::function<void(uint64_t)> visit = [&](uint64_t id) {
+        std::function<void(uint64_t, const string&)> visit = [&](uint64_t id, const string& site) {
             path.push_back(id);
-            if (active.contains(id) || visited.contains(id)) {
+            const auto [prior, first_visit] = visited.emplace(id, site);
+            if (!first_visit) {
                 string diagnostic;
                 for (auto p : path) { if (!diagnostic.empty()) diagnostic += " -> "; diagnostic += debug_lb_name_by_id(p); }
+                if (!prior->second.empty()) diagnostic += "\nFirst call: " + prior->second;
+                if (!site.empty()) diagnostic += "\nConflicting call: " + site;
                 throw VulException(string(active.contains(id) ? "Cyclic call" : "Repeated call") + " detected in logic block call graph: " + diagnostic);
             }
-            active.insert(id); visited.insert(id);
+            active.insert(id);
             if ((id & 0xFFFFFFFF) != 0) {
                 instance_tick_to_lb_call_graph[instid].push_back(id);
                 auto [previous, inserted] = logic_block_id_to_instance_id.emplace(id, instid);
                 if (!inserted && previous->second != instid)
-                    throw VulException("Logic block '" + debug_lb_name_by_id(id) + "' is called by multiple instances: '" + debug_lb_name_by_id(uint64_t(previous->second) << 32) + "' and '" + debug_lb_name_by_id(uint64_t(instid) << 32) + "'.");
+                    throw VulException("Logic block '" + debug_lb_name_by_id(id) + "' is called by multiple instances: '" + debug_lb_name_by_id(uint64_t(previous->second) << 32) + "' and '" + debug_lb_name_by_id(uint64_t(instid) << 32) + "'.\nFirst call: " + service_call_sites.at(id) + "\nConflicting call: " + site);
+                service_call_sites.emplace(id, site);
             }
-            for (auto target : logic_block_call_graph[id]) visit(target);
+            for (const auto& edge : logic_block_call_graph[id]) visit(edge.target, edge.site);
             active.erase(id); path.pop_back();
         };
-        visit(uint64_t(instid) << 32);
+        visit(uint64_t(instid) << 32, {});
     }
 
     VulErrorContextGuard order_guard("Determining instance update order");
