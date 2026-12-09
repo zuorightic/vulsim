@@ -1,22 +1,32 @@
 # AutoPipe 模型校准计划与资料
 
-当前资源为 RC5，Nangate45 Mul 面积的校准对照为 VULSim `31352cc`、RTLzz `e461d2c` 和 RC4。后续优先处理 Nangate45 的复杂串联时延、常量 Sub 与 Compare 面积，以及近阈值选型。当前公式、工艺覆盖和资格以模型清单为准。[模型清单](../../vullib/models/autopipe/manifest.json) · [当前模型](models.md)
+当前校准对照为 VULSim `71037bc`、RTLzz `e461d2c` 和 RC5，模型清单 SHA-256 为 `14a3e5f0c1a9073736078cec3129a40e04dbe55f87f74afaca4b105039105e92`。优先验证完整 D 的覆盖和精度，按工艺与适用范围取得 `full_D_ready` 资格。[模型清单](../../vullib/models/autopipe/manifest.json) · [当前模型](models.md)
 
 ## 后续校准计划
 
-### 1. Nangate45 常量 Sub 与 Compare 面积
+### 1. 完整 D 资格（优先）
 
-- 先从现有 NTT 标签分解 Sub 本体面积残差，定位固定输入位、有效结果位和进借位结构各自的影响。常量阈值 Compare 已有候选，73 位对照的相对面积方向仍预测错误。后续按阈值在两侧、ULT／ULE、直接捕获与实际消费者留组核对。Add/ADC、全动态 EQ 和 Mux 的面积复查按整机残差排序。[NTT 归属面积](../../../vulsim-artifacts/autopipe-model-calibration/ng45-joint-20261208/ntt-entry-grt-readout.json) · [Compare 冻结独测](../../../vulsim-artifacts/autopipe-model-calibration/ng45-joint-20261208/compare-orientation-results.json)
+1. **登记资格范围与对照。** 按 ASAP7 和 Nangate45 列出拟验收的无符号算子、G、位宽、周期、捕获和消费者组合，以及适用的后端配方。冻结 RC5 和既有候选池，登记已用于开发的物理读数与独测结构。根据历史误差、物理重复性和整机选型对误差的敏感度，在查看独测结果前确定窗口误差、整机时延与面积及近阈值误判的验收口径。以正式入口复现基线，记录完整计价、等效周期外推、缺价和预测超期的数量及来源。[实现范围](implementation.md#对照方法与支持范围) · [历史固定池](../../../vulsim-artifacts/autopipe-model-calibration/direct-structure-selection-20261208/fixed-pools.json)
+2. **补齐预算换算。** 先复用已有标签，核对 ASAP7 Sub、Compare 的族专属采样窗口能否替代跨族中位数，以及 Nangate45 Sub、Compare、Mux 的隔离候选能否迁移到非 NTT 结构。用直接捕获、带同级消费者和多端点分别检验窗口，记录 Mux 数据端与选择端的差别。两种工艺都核查单独计价的 `sbb`，验证借位语义和实际外壳后补齐换算分派。系数按工艺和算子族共享，实例的等效周期从编译图和预算计算，生成时使用已校准的模型。需要区分不同解释时再做成对补测。[当前工艺合同](models.md#采样窗口与等效周期) · [Nangate45 实验窗口](../../../vulsim-artifacts/autopipe-model-calibration/ng45-joint-20261208/ntt-recheck.json)
+3. **验收等效周期与整机结果。** 按下节检查求解残差、同周期外壳实测及整机迁移，并完成周期响应形状检查。把 Nangate45 的 G118 等效周期及整机偏差和 Mul128 两级 2200 ps 的达标误判作为历史回归。另用冻结后新结构的整机 STA、面积和同配方成对改选验证迁移。逐工艺报告误判达标和误判超期、超期量、面积代价及预算反馈导致的查询变化。[G118 的外壳与整机读数](../../../vulsim-artifacts/autopipe-model-calibration/ng45-joint-20261208/README.md#g118-的等效周期与物理读数) · [Mul128 选型](../../../vulsim-artifacts/autopipe-model-calibration/ng45-joint-20261208/release-recheck.json)
+4. **接入并报告资格。** 窗口、本体、整机和软件回归通过后，按工艺和适用范围登记资格。仅当请求所需的计价和换算都在合格范围内且完整评分时，请求结果才可报告 `full_D_ready=true`。对外推、缺价和转换失败保留原因并验证诊断。发布清单的总资格对应其声明的工艺和范围。同步校验构建与缓存身份、VUL/Python 双入口、RTL 功能和关闭 AutoPipe 的普通生成、原 `PIPELINE`、`--circt` 三条路径。[换算收据](../../tools/autopipe/workload_final_adapter.py) · [选型输出](../../tools/autopipe/generate.py)
 
-### 2. Nangate45 复杂串联的等效周期与时延
+### 2. 等效周期的验收方法
 
-- 对现有 Compare、Sub、Mux 实验窗口做按源留组验证。重点核对 Mux 训练窗口与留出窗口的差异怎样传入级内分配、整机周期和选型。用隔离包分开回放窗口、Mul 逐位时延、Sub 负载及其组合，分别看固定局部预算与恢复预算搜索后的结果。原有候选数据可用于诊断，另用未消费的非 NTT 串联结构做物理验证。[窗口与组合消融](../../../vulsim-artifacts/autopipe-model-calibration/ng45-joint-20261208/ntt-model-ablation.json) · [Mul 逐位与输入弧](../../../vulsim-artifacts/autopipe-model-calibration/mul-output-profiles-20261207/README.md) · [Sub 消费者路径](../../../vulsim-artifacts/autopipe-model-calibration/sub-consumer-arcs-20261207/README.md)
-- 正式的 Nangate45 预算换算当前覆盖 Add、Mul、G。比较器、Sub、Mux 的实验窗口通过跨结构和双入口验收后，再确定支持范围。单独出现的 `sbb` 缺独立的预算换算分派，后续需要从含进借位且单独计价的结构验证覆盖。[工艺合同与外推范围](models.md#采样窗口与等效周期)
+整机请求周期 `T_clk` 约束每一级。级内联合分配得到本体预算 `b_v`，再求出相容采样外壳留给本体约 `b_v` 时间时的查询周期 `tau_v`。整机物理测量仍使用 `T_clk`。[时间语义](implementation.md#时间语义)
 
-### 3. 近阈值选型与跨工艺回归
+1. **数值求解。** 对实际传入模型的 `tau_v` 复算 `B_char(tau_v) - b_v`。现有 `0.05 ps` 是模型方程的求解容差，物理误差按下两项验收。直接捕获、固定边界且无其它算术时，用 `(b_v + H_char) / alpha` 核对反解。带消费者时记录各端点窗口、有效区间、无根、多根和区间扩展。多根按各自的本体价格和整级结果评估，记录未覆盖的根组合。[反解实现](../../tools/autopipe/equivalent_period.py)
+2. **同周期物理核对。** 用留出的相容外壳在 `tau_v` 或其两侧测量，核对实际 SDC／ABC 周期。对 `alpha=1` 的路径，实测可用窗口等于该路径的本体段时延加该路径的 setup slack，再对相关端点取最小值。保留时延和 slack 的路径对应，分项核对其它算术和边界。以 `实测窗口 - b_v` 判断请求是否给出了预定的可用时间，逐工艺和算子族报告偏差和绝对误差分布。两侧测点能夹住预算时，报告对应的物理周期区间及 `tau_v` 是否命中。另对照同周期的本体面积和时延。进入本体平台后，报价可能随周期保持相同，仍按实测窗口判断换算。[采样窗口定义](implementation.md#时间语义) · [逐位路径对照](../../../vulsim-artifacts/autopipe-model-calibration/nangate45-stage-timing-20261207/composed-paths.json)
+3. **整机物理核对。** 先固定完整 RTL、`T_clk`、流水位置和 `b_v`，用同配方 GRT 路径核对本体、消费者、实际边界与整级周期，核对面积。再恢复预算反馈和排序，检查查询周期变化和实测改选。若外壳的窗口和本体均吻合而整机路径仍偏，先定位预算分配、实际端点和采样外壳与实际路径间的差别。串联路径的剩余误差用留出结构检验 Mul 逐位时延和 Sub 消费者负载。[窗口及路径消融](../../../vulsim-artifacts/autopipe-model-calibration/ng45-joint-20261208/ntt-model-ablation.json) · [Sub 消费者路径](../../../vulsim-artifacts/autopipe-model-calibration/sub-consumer-arcs-20261207/README.md)
 
-- 将 Nangate45 Mul128 两级 2200 ps 的达标误判和 G118 的等效周期余差作为固定回归。先用现有同 RTL 的 STA 分开看本体、发射、捕获和时钟偏斜。只有编译图中可取得的特征能在新结构上解释差异时，再做最小成对补测。差值接近已有种子波动时，用相同种子成对比较，并报告超期量、面积和已有实测中的更优候选。[近阈值选型](../../../vulsim-artifacts/autopipe-model-calibration/ng45-joint-20261208/release-recheck.json) · [预算反馈与边界分解](../../../vulsim-artifacts/autopipe-model-calibration/ng45-joint-20261208/README.md#固定候选的补充物理验收)
-- 涉及共享特征或预算代码的提案同时回放 ASAP7 与 Nangate45。ASAP7 宽混合输入 Mul 本体时延留作后续诊断，优先用新结构验证已有候选对松端同周期位型差的预测。[ASAP7 Mul 时延与位型差](../../../vulsim-artifacts/autopipe-model-calibration/mul-timing-phase-calibration-20261205/README.md)
+### 3. 周期响应的形状检查
+
+- **先验证窗口。** `alpha*T` 表示采样约束给出的可用时间。扣除边界和其它算术时，消费者的延迟仍使用它在相同 `T` 下的本体响应。冻结本体模型，先用直接捕获核对固定边界下的窗口斜率，再用带消费者和多端点的扫描核对转折附近的窗口斜率、最紧端点切换和反解所得的根。[窗口与反解](implementation.md#时间语义)
+- **再验证本体响应。** 固定 RTL、结构、外壳和后端配方，扫描实际请求周期。按工艺、算子族和指标分开叠加实测点和预测曲线，核对两端平台的高度和斜率、转折起点、宽度与变化方向。当前模型用截断后的 `(T - L) / W` 控制两端平台之间的平滑过渡。有平台证据的范围应保留平台，避免用贯穿全周期的 `T` 或 `1/T` 比例项拟合。实测有持续漂移或多次切换时，核对路径和后端阶段，按独立留出决定形状及其适用范围。关键差值接近种子波动时，用相同种子成对复核。[本体曲线](models.md#共享响应形式) · [历史曲线对照](../../../vulsim-artifacts/autopipe-model-calibration/direct-structure-git-comparison-20261208/README.md) · [后端种子对照](../../../vulsim-artifacts/autopipe-model-calibration/sub-seed-generalization-20261207/README.md)
+
+### 4. 其它模型残差
+
+- 依完整 D 验收中的误差归属，安排常量 Sub、Compare 面积和 ASAP7 混合输入 Mul 时延。Nangate45 Compare 按阈值两侧、ULT／ULE、直接捕获与实际消费者留组，73 位对照保留为面积方向的反例。ASAP7 混合 Mul 优先核对松端同周期位型差。[NTT 归属面积](../../../vulsim-artifacts/autopipe-model-calibration/ng45-joint-20261208/ntt-entry-grt-readout.json) · [Compare 冻结独测](../../../vulsim-artifacts/autopipe-model-calibration/ng45-joint-20261208/compare-orientation-results.json) · [ASAP7 Mul 时延](../../../vulsim-artifacts/autopipe-model-calibration/mul-timing-phase-calibration-20261205/README.md)
 
 ## 采样与有效标签
 

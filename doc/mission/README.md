@@ -11,6 +11,7 @@ AutoPipe 在源码声明的流水级数和目标周期下，搜索算术拆分�
 | 如何核查流水周期、G 的计价归属、缓存及后端测量口径？ | [排查与已知限制](pitfalls.md) |
 | 接下来校准什么，如何采样和验收，去哪里找已发布及备用模型的参数、曲线？ | [校准计划与资料](model-calibration-progress.md) |
 | 流水拆分有哪些待试验方向？已确认哪些功能问题？ | [优化方向](pipeline-improvements.md) · [待修复的功能问题](pipeline-improvements.md#待修复的功能问题) |
+| 如何让 AutoPipe 同时考虑 `REQUEST` 的固定级、级内时间预留、算术拆分和寄存器放置？ | [跨周期事务流水线实施计划](transaction-pipeline-plan.md) |
 
 ## 验收与研究背景
 
