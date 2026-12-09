@@ -1,0 +1,44 @@
+SERVICE(push, ARG(uint32_t) value, ARG(bool) valid);
+QUERY(observe, Observation);
+
+PIPELINE(plain, 3, IREG(input, uint32_t) { input = 5u; }, IVALID(iv),
+         OREG(output, uint32_t), OVALID(ov)) {
+    uint32_t a = input * 3u + 1u;
+    output = a + 10u;
+}
+
+CHILD_INSTANCE(Manual, manual);
+USE_CHILD_SERVICE(manual, push, push_manual, ARG(uint32_t) value, ARG(bool) valid);
+USE_CHILD_QUERY(manual, result, manual_result, PipelineState);
+CONNECT_CR_S(manual, req1, respond);
+CONNECT_CR_S(manual, req2, receive);
+
+REGISTER(calls1, uint32_t);
+REGISTER(last_arg1, uint32_t);
+REGISTER(last_resp1, uint32_t);
+REGISTER(calls2, uint32_t);
+REGISTER(last_arg2, uint32_t);
+
+SERVICE(respond, ARG(uint32_t) value, RESP(uint32_t) response) {
+    response = value * 3u + 1u;
+    calls1.setnext(calls1.get() + 1u);
+    last_arg1.setnext(value);
+    last_resp1.setnext(response);
+}
+
+SERVICE(receive, ARG(uint32_t) value) {
+    calls2.setnext(calls2.get() + 1u);
+    last_arg2.setnext(value);
+}
+
+SERVICE(push, ARG(uint32_t) value, ARG(bool) valid) {
+    input.setnext(value);
+    iv.setnext(valid);
+    push_manual(value, valid);
+}
+
+QUERY(observe, Observation) {
+    return Observation{PipelineState{ov.get(), output.get()}, manual_result(),
+                       calls1.get(), last_arg1.get(), last_resp1.get(),
+                       calls2.get(), last_arg2.get()};
+}

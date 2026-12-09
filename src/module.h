@@ -20,6 +20,7 @@
 #include "bundlelib.h"
 
 #include <algorithm>
+#include <functional>
 #include <map>
 
 using std::pair;
@@ -130,11 +131,31 @@ enum class VulRegisterRole { Ordinary, Input, Output, InputValid, OutputValid };
 inline bool pipelineInput(VulRegisterRole r) { return r == VulRegisterRole::Input || r == VulRegisterRole::InputValid; }
 inline bool pipelineOutput(VulRegisterRole r) { return r == VulRegisterRole::Output || r == VulRegisterRole::OutputValid; }
 
+struct VulPipelineRequestSite {
+    string port;
+    vector<string> arguments;
+    VulDebugLoc location;
+    std::pair<size_t, size_t> begin;
+    std::pair<size_t, size_t> end;
+};
+
+struct VulTempPipelineRequest : VulPipelineRequestSite {
+    string stage_expression;
+    string reserve_literal;
+    bool at_top_level;
+};
+
+struct VulStaticPipelineRequest : VulPipelineRequestSite {
+    int stage;
+    double reserve;
+};
+
 struct VulTempPipeline {
     string name, latency;
     VulDebugLoc declaration_loc;
     vector<string> endpoints, codelines;
     VulDebugLocs codelines_debug;
+    vector<VulTempPipelineRequest> requests;
 };
 struct VulStaticPipeline {
     string name;
@@ -142,7 +163,11 @@ struct VulStaticPipeline {
     VulDebugLoc declaration_loc;
     vector<string> endpoints, codelines;
     VulDebugLocs codelines_debug;
+    vector<VulStaticPipelineRequest> requests;
 };
+
+vector<string> rewritePipelineRequests(const VulStaticPipeline& pipe,
+    const std::function<string(const VulStaticPipelineRequest&)>& replace);
 
 struct VulTempRegister {
     VulRegisterRole role = VulRegisterRole::Ordinary;

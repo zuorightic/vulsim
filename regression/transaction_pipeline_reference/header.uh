@@ -1,0 +1,14 @@
+STRUCT(PipelineState) {
+    bool valid;
+    uint32_t value;
+};
+
+STRUCT(Observation) {
+    PipelineState plain;
+    PipelineState manual;
+    uint32_t req1_count;
+    uint32_t req1_arg;
+    uint32_t req1_resp;
+    uint32_t req2_count;
+    uint32_t req2_arg;
+};

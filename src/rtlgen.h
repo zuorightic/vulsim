@@ -39,6 +39,8 @@ struct PipelineRTLUnit {
     vector<string> source, reset_source;
     string reset_top;
     std::map<string, pair<int, int>> output_shapes;
+    std::map<string, int> fixed_port_stages;
+    vector<VulStaticPipelineRequest> requests;
     VulDebugLocs debug;
     vector<pair<string, string>> bindings;
 };

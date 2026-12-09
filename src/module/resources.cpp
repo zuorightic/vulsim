@@ -15,6 +15,8 @@
 #include "detail.hpp"
 #include <algorithm>
 #include <cctype>
+#include <charconv>
+#include <cmath>
 #include <unordered_set>
 
 namespace vulmodule::detail {
@@ -78,6 +80,40 @@ void staticalizeResources(InstantiationContext &ctx) {
         result.endpoints = pipe.endpoints;
         result.codelines = pipe.codelines;
         result.codelines_debug = pipe.codelines_debug;
+        const VulTempPipelineRequest* previous_request = nullptr;
+        ConfigRealValue previous_stage = 0;
+        for (const auto& request : pipe.requests) {
+            VulErrorContextGuard request_location{request.location.file + ":" +
+                std::to_string(request.location.line) + ":" + std::to_string(request.location.column)};
+            const auto stage = calculateConstexprValue(request.stage_expression, local_config_lib);
+            if (stage < 1 || stage > latency)
+                throw VulException("AT_STAGE for '" + request.port + "' must be between 1 and " +
+                                   std::to_string(latency));
+            double reserve = 0;
+            const auto& literal = request.reserve_literal;
+            const char* end = literal.data() + literal.size();
+            const auto parsed = std::from_chars(literal.data(), end, reserve);
+            if (parsed.ec != std::errc{} || parsed.ptr != end || !std::isfinite(reserve) ||
+                reserve < 0 || reserve > 1)
+                throw VulException("AT_STAGE reserve ratio must be a number between 0 and 1: " + literal);
+            const auto port = instance.requests.find(request.port);
+            if (port == instance.requests.end())
+                throw VulException("AT_STAGE does not name a declared REQUEST: " + request.port);
+            const auto& signature = port->second;
+            if (signature.has_handshake || signature.is_arrayed)
+                throw VulException("AT_STAGE requires a scalar REQUEST without handshake: " + request.port);
+            if (request.arguments.size() != signature.param_order.size())
+                throw VulException("Wrong number of arguments to REQUEST '" + request.port + "'");
+            if (request.at_top_level) {
+                if (stage < previous_stage)
+                    throw VulException("REQUEST '" + request.port + "' at stage " + std::to_string(stage) +
+                        " follows '" + previous_request->port + "' at stage " + std::to_string(previous_stage) +
+                        " (line " + std::to_string(previous_request->location.line) + ")");
+                previous_stage = stage;
+                previous_request = &request;
+            }
+            result.requests.push_back({request, static_cast<int>(stage), reserve});
+        }
         instance.pipelines.push_back(std::move(result));
     }
 

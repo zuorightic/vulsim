@@ -49,5 +49,6 @@ RTLzzLogicRTLResult generateLogicRTLWithRTLzz(
     bool reset_probe = false,
     const std::string &input_valid_name = {},
     const std::string &output_valid_name = {},
-    const std::string &arithmetic_request_file = {}
+    const std::string &arithmetic_request_file = {},
+    const std::map<std::string, int>& fixed_port_stages = {}
 );

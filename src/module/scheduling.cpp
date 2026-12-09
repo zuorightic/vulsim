@@ -127,6 +127,10 @@ void setupUpdateSequence(shared_ptr<VulStaticModuleInstance> &top) {
         }
     };
     for (const auto &[id, inst] : instance_id_map) {
+        for (const auto& pipe : inst->pipelines) {
+            if (!pipe.requests.empty())
+                scan(inst, uint64_t(id) << 32, pipe.codelines, 0, pipe.codelines_debug);
+        }
         for (const auto &tick : inst->tick_blocks) {
             const uint64_t source = uint64_t(id) << 32;
             scan(inst, source, tick.codelines, 0, tick.codelines_debug);

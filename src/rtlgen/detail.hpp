@@ -19,6 +19,10 @@
 
 namespace rtlgen::detail {
 
+inline string implicitPipelineValidWire(const string& pipeline) {
+    return "__vul_pipeline_implicit_valid_" + pipeline;
+}
+
 struct RTLGenContext {
     const VulStaticModuleInstance &module;
     const VulStaticConfigLib &local_configlib;

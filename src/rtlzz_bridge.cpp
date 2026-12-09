@@ -102,7 +102,8 @@ RTLzzLogicRTLResult generateLogicRTLWithRTLzz(
     bool reset_probe,
     const std::string &input_valid_name,
     const std::string &output_valid_name,
-    const std::string &arithmetic_request_file
+    const std::string &arithmetic_request_file,
+    const std::map<std::string, int>& fixed_port_stages
 ) {
     std::ifstream input(source_file);
     if (!input) {
@@ -139,6 +140,8 @@ RTLzzLogicRTLResult generateLogicRTLWithRTLzz(
     options.reset_enabled = reset_enabled;
     options.reset_name = "__vul_pipeline_rstn";
     options.input_reset_values = input_reset_values;
+    options.fixed_port_stages = fixed_port_stages;
+    options.reset_data_to_zero = !fixed_port_stages.empty();
     options.clock_name = "__vul_pipeline_clk";
     options.rtl_port_bindings = port_bindings;
     options.unroll_limit = unroll_limit;

@@ -236,6 +236,28 @@ public:
         if (iv != ov || iv > 1 || ov > 1) throw VulException("PIPELINE requires exactly one IVALID and one OVALID, or neither");
         pipe.codelines = entry.body;
         pipe.codelines_debug = context.bodyDebugLocs(entry);
+        for (const auto& marker : findStatementMacros(entry.body, "AT_STAGE")) {
+            const auto origin = entry.body_pos.at(marker.entry.pos.line);
+            const LinePosition annotation{origin.line, origin.column + marker.entry.pos.column};
+            VulErrorContextGuard location("AT_STAGE at " + context.getOriginalPosition(annotation));
+            if (marker.entry.args.size() != 3)
+                throw VulException("AT_STAGE expects a stage, a reserve ratio and a REQUEST call");
+            const auto& call_pos = marker.entry.arg_pos[2];
+            const auto call = parseMacroFragment(marker.entry.args[2], call_pos);
+            if (call.has_body) throw VulException("AT_STAGE expects a direct REQUEST call");
+            if (call.name == "AT_STAGE") throw VulException("AT_STAGE annotation cannot be nested");
+            const auto call_origin = entry.body_pos.at(call_pos.line);
+            VulTempPipelineRequest request;
+            request.port = call.name;
+            request.arguments = call.args;
+            request.location = context.toDebugLoc({call_origin.line, call_origin.column + call_pos.column});
+            request.begin = {marker.entry.pos.line, marker.entry.pos.column};
+            request.end = {marker.end.line, marker.end.column};
+            request.stage_expression = marker.entry.args[0];
+            request.reserve_literal = marker.entry.args[1];
+            request.at_top_level = marker.at_top_level;
+            pipe.requests.push_back(std::move(request));
+        }
         context.temp.pipelines.push_back(std::move(pipe));
     }
 };

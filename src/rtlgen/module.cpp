@@ -24,6 +24,55 @@
 namespace rtlgen {
 using namespace detail;
 namespace {
+
+void emitPipelineRequests(RTLGenContext& ctx, PipelineRTLUnit& unit,
+                          const VulStaticPipeline& pipe, vector<string>& initializers) {
+    for (const auto& call : pipe.requests) {
+        const auto& request = ctx.module.requests.at(call.port);
+        auto add_port = [&](const string& wire, const string& type, bool input) {
+            const string port = "__vul_transaction_" + wire;
+            unit.source.push_back("#pragma " + string(input ? "input_port " : "output_port ") + port + "\n");
+            unit.source.push_back(type + " " + port + ";\n");
+            unit.fixed_port_stages.emplace(port, call.stage - 1);
+            unit.bindings.emplace_back(port, wire);
+            return port;
+        };
+
+        const string valid_wire = reqservVldPort(call.port);
+        const string raw_valid_wire = "__vul_transaction_valid_" + call.port;
+        ctx.rtl_decl.push_back("wire " + raw_valid_wire + ";\n");
+        ctx.rtl_logic.push_back("assign " + valid_wire + " = rstn && " + raw_valid_wire + ";\n");
+        const string valid = add_port(raw_valid_wire, "bool", false);
+        initializers.push_back(valid + " = false;\n");
+        const string live = unit.input_valid_name.empty() ? "true" : unit.input_valid_name;
+        vector<string> body{valid + " = " + live + ";\n"};
+        for (const auto& argument : request.args) {
+            const auto arg = procArg(argument, ctx.local_bundlelib);
+            const string port = add_port(reqservArgPort(call.port, arg.name),
+                                        "Int<" + std::to_string(arg.width) + ">", false);
+            initializers.push_back(port + " = 0;\n");
+            body.push_back(port + " = 0;\n");
+            for (const auto& field : arg.flat_fields) {
+                const string value = reqservFieldValueExpr(arg.name, arg.name, field.name);
+                body.push_back(uintExtractExpr(port, field.offset + field.width - 1, field.offset) +
+                               " = " + packFlatFieldExpr(field, value) + ";\n");
+            }
+        }
+        for (const auto& response : request.rets) {
+            const auto ret = procArg(response, ctx.local_bundlelib);
+            const string port = add_port(reqservArgPort(call.port, ret.name),
+                                        "Int<" + std::to_string(ret.width) + ">", true);
+            for (const auto& field : ret.flat_fields) {
+                const string value = reqservFieldValueExpr(ret.name, ret.name, field.name);
+                body.push_back(value + " = " + typedExtractExpr(field, port) + ";\n");
+            }
+        }
+        unit.source.push_back("void __vul_request_" + call.port + "(" + request.signatureArgOnly() + ") {\n");
+        unit.source.insert(unit.source.end(), body.begin(), body.end());
+        unit.source.push_back("}\n");
+    }
+}
+
 struct HLSGlobalPortDecl {
     string direction;
     string name;
@@ -246,6 +295,7 @@ RTLGenResult genModuleRTL(
         unit.name = pipe.name;
         unit.declaration_loc = pipe.declaration_loc;
         unit.latency = pipe.latency;
+        unit.requests = pipe.requests;
         unit.top_function = logic_module_name + "_pipeline_" + pipe.name;
         auto &source = unit.source;
         source = {"#include <array>\n", "#include <cstdint>\n", "#include <type_traits>\n", "#include <fixint.hpp>\n", "#include <arithmetic.hpp>\n", "using std::array;\n",
@@ -318,10 +368,34 @@ RTLGenResult genModuleRTL(
             signature += (input ? "const " : "") + type + " &" + name;
             arguments += value;
         }
+        vector<string> request_initializers;
+        if (!pipe.requests.empty() && unit.input_valid_name.empty()) {
+            unit.input_valid_name = "__vul_implicit_iv";
+            unit.output_valid_name = "__vul_implicit_ov";
+            const string valid_wire = implicitPipelineValidWire(pipe.name);
+            ctx.rtl_decl.push_back("wire " + valid_wire + ";\n");
+            source.push_back("#pragma input_port __vul_implicit_iv\n");
+            source.push_back("bool __vul_implicit_iv;\n");
+            source.push_back("#pragma output_port __vul_implicit_ov\n");
+            source.push_back("bool __vul_implicit_ov;\n");
+            unit.bindings.emplace_back(unit.input_valid_name, "rstn");
+            unit.bindings.emplace_back(unit.output_valid_name, valid_wire);
+        }
+        emitPipelineRequests(ctx, unit, pipe, request_initializers);
         source.push_back(signature + ") {\n");
-        vulDebugAppendLines(source, unit.debug, pipe.codelines, pipe.codelines_debug);
+        const auto computation = pipe.requests.empty() ? pipe.codelines :
+            rewritePipelineRequests(pipe, [](const auto& call) {
+                string code = "__vul_request_" + call.port + "(";
+                for (size_t i = 0; i < call.arguments.size(); ++i) {
+                    if (i != 0) code += ", ";
+                    code += call.arguments[i];
+                }
+                return code + ");";
+            });
+        vulDebugAppendLines(source, unit.debug, computation, pipe.codelines_debug);
         source.push_back("}\n");
         source.push_back("void " + unit.top_function + "() {\n");
+        source.insert(source.end(), request_initializers.begin(), request_initializers.end());
         source.insert(source.end(), body.begin(), body.end());
         source.push_back("__vul_compute(" + arguments + ");\n");
         source.insert(source.end(), pack.begin(), pack.end());

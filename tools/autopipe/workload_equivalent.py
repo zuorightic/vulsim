@@ -119,6 +119,7 @@ def timing_problem(graph,view,state,owners,baseline,bundle):
     placement=view['placement'];L=state['internal_stages']+1
     prices={r['node']:r for r in baseline['owners']}
     dynamic={i for i,p in prices.items() if p['kind'] in ('operator','G') and p['delay_ps']+p['area_um2']>0}
+    dynamic.difference_update(owners.get('fixed_period_owners', ()))
     regions={g['root']:g for g in owners['G_regions']};children={}
     for i,n in enumerate(graph.nodes):
         sources=({s for term in regions[i]['terms'] for s,_,_ in term} if i in regions else
@@ -128,6 +129,7 @@ def timing_problem(graph,view,state,owners,baseline,bundle):
     fixed={i:p['delay_ps'] for i,p in prices.items() if i not in dynamic}
     groups=dict(enumerate(placement));endpoints=[];reserve=baseline['S']['reserve_ps']
     boundaries=bundle.get('data_path_boundary_ps', bundle['S']['data_boundary_ps']);target=owners['target_ps']
+    transaction_reserves = owners.get('transaction_reserve_ps', [0.] * L)
     for slot in state['slots']:
         if slot['valid'] or not slot['variable_bits']:continue
         stage=slot['stage']-1;i=slot['origin']
@@ -135,8 +137,10 @@ def timing_problem(graph,view,state,owners,baseline,bundle):
             i=-1-len(endpoints);children[i]=[];groups[i]=stage
         boundary=(boundaries['native_state->external_state'] if stage==L-1 else
                   boundaries['input_service->native_state'] if stage==0 else boundaries['native_state->native_state'])
+        transaction_reserve = transaction_reserves[stage]
         endpoints.append(dict(node=i,stage=stage,origin=slot['origin'],slot=slot['name'],
-                              deadline_ps=target-boundary-reserve,boundary_ps=boundary,reserve_ps=reserve))
+                              deadline_ps=target-boundary-reserve-transaction_reserve,
+                              boundary_ps=boundary,reserve_ps=reserve))
     problem=TimingDAG(children,endpoints,dynamic,fixed=fixed,groups=groups)
     check=problem.inspect({i:prices[i]['delay_ps'] for i in dynamic})
     for stage in baseline['stages']:

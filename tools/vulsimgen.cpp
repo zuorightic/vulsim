@@ -185,10 +185,13 @@ int simgenStatic(const SimGenArgs &args) {
     std::map<std::string, simgen::StaticModuleCodeHpp> grouped_codes;
     std::map<std::string, std::string> grouped_impl_paths;
     std::unordered_set<std::string> copied_resources;
+    bool transaction_pipeline = false;
     bfs_queue.push_back(project.top_module_instance);
     while (!bfs_queue.empty()) {
         auto mod_instance = bfs_queue.front();
         bfs_queue.pop_front();
+        for (const auto& pipe : mod_instance->pipelines)
+            transaction_pipeline |= !pipe.requests.empty();
         for (const auto &child : mod_instance->children) {
             bfs_queue.push_back(child);
         }
@@ -252,6 +255,7 @@ int simgenStatic(const SimGenArgs &args) {
             throw VulException("Library directory does not exist: " + lib_dir);
         }
         for (auto filename : VulLibFiles) {
+            if (filename == "pipeline_task.hpp" && !transaction_pipeline) continue;
             std::filesystem::path src_file = lib_path / filename;
             if (!std::filesystem::exists(src_file) || !std::filesystem::is_regular_file(src_file)) {
                 throw VulException("Runtime library file does not exist: " + src_file.string());

@@ -1,0 +1,42 @@
+SERVICE(push, ARG(uint32_t) value, ARG(bool) valid);
+REQUEST(req1, ARG(uint32_t) value, RESP(uint32_t) response);
+REQUEST(req2, ARG(uint32_t) value);
+QUERY(result, PipelineState);
+
+REGISTER(input_value, uint32_t);
+REGISTER(input_valid, bool);
+REGISTER(stage1, uint32_t);
+REGISTER(stage1_valid, bool);
+REGISTER(stage2, uint32_t);
+REGISTER(stage2_valid, bool);
+REGISTER(output_value, uint32_t);
+REGISTER(output_valid, bool);
+
+SERVICE(push, ARG(uint32_t) value, ARG(bool) valid) {
+    input_value.setnext(value);
+    input_valid.setnext(valid);
+}
+
+TICK_IMPL() {
+    stage1_valid.setnext(input_valid.get());
+    if (input_valid.get()) {
+        uint32_t a = 0;
+        req1(input_value.get(), a);
+        stage1.setnext(a + 10u);
+    }
+
+    stage2_valid.setnext(stage1_valid.get());
+    if (stage1_valid.get()) {
+        stage2.setnext(stage1.get());
+    }
+
+    output_valid.setnext(stage2_valid.get());
+    if (stage2_valid.get()) {
+        req2(stage2.get());
+        output_value.setnext(stage2.get());
+    }
+}
+
+QUERY(result, PipelineState) {
+    return PipelineState{output_valid.get(), output_value.get()};
+}

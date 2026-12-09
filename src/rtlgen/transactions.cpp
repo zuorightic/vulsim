@@ -54,6 +54,14 @@ void _procRequests(RTLGenContext &ctx) {
         const bool is_arrayed = req.is_arrayed;
         const uint32_t array_size = static_cast<uint32_t>(req.array_size);
         const bool connected_from_child_request = request_driven_by_child_connection(req_name);
+        const bool driven_by_pipeline = std::any_of(ctx.module.pipelines.begin(), ctx.module.pipelines.end(),
+            [&](const auto& pipe) {
+                return std::any_of(pipe.requests.begin(), pipe.requests.end(),
+                    [&](const auto& call) { return call.port == req_name; });
+            });
+        if (connected_from_child_request && driven_by_pipeline)
+            throw VulException("REQUEST '" + req_name + "' is driven by both a PIPELINE and a child request");
+        const bool driven_by_logic = !connected_from_child_request && !driven_by_pipeline;
 
         auto arrayed_port_decl = [&](const string &base_name) -> string {
             if (is_arrayed) {
@@ -66,7 +74,7 @@ void _procRequests(RTLGenContext &ctx) {
         // hls function ports
         string vld_port_name = reqservVldPort(req_name);
         string rdy_port_name = reqservRdyPort(req_name);
-        if (!connected_from_child_request) {
+        if (driven_by_logic) {
             ctx.hls_arguments.push_back(arrayed_port_decl("bool") + " &" + vld_port_name);
             if (has_rdy) {
                 ctx.hls_arguments.push_back("const " + arrayed_port_decl("bool") + " " + rdy_port_name);
@@ -102,26 +110,26 @@ void _procRequests(RTLGenContext &ctx) {
         // generate RTL ports
         string sv_array_str = is_arrayed ? ("[" + std::to_string(array_size) + "]") : "";
         ctx.rtl_ports.push_back("output " + vld_port_name + sv_array_str);
-        if (!connected_from_child_request) {
+        if (driven_by_logic) {
             ctx.rtl_logicports.push_back("." + vld_port_name + "(" + vld_port_name + ")");
         }
         if (has_rdy) {
             ctx.rtl_ports.push_back("input " + rdy_port_name + sv_array_str);
-            if (!connected_from_child_request) {
+            if (driven_by_logic) {
                 ctx.rtl_logicports.push_back("." + rdy_port_name + "(" + rdy_port_name + ")");
             }
         }
         for (const auto &arg : arg_ports) {
             string arg_port_name = reqservArgPort(req_name, arg.name);
             ctx.rtl_ports.push_back("output [" + std::to_string(arg.width - 1) + ":0] " + arg_port_name + sv_array_str);
-            if (!connected_from_child_request) {
+            if (driven_by_logic) {
                 ctx.rtl_logicports.push_back("." + arg_port_name + "(" + arg_port_name + ")");
             }
         }
         for (const auto &ret : ret_ports) {
             string ret_port_name = reqservArgPort(req_name, ret.name);
             ctx.rtl_ports.push_back("input [" + std::to_string(ret.width - 1) + ":0] " + ret_port_name + sv_array_str);
-            if (!connected_from_child_request) {
+            if (driven_by_logic) {
                 ctx.rtl_logicports.push_back("." + ret_port_name + "(" + ret_port_name + ")");
             }
         }

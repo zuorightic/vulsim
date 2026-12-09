@@ -69,6 +69,15 @@ struct MacroEntry {
 
 MacroEntry parseMacroFragment(const std::string& text, LinePosition origin);
 
+struct StatementMacro {
+    MacroEntry entry;
+    LinePosition end; // Position of the terminating semicolon.
+    bool at_top_level;
+};
+
+std::vector<StatementMacro> findStatementMacros(const std::vector<std::string>& code,
+                                                const std::string& name);
+
 std::vector<MacroEntry> findAllMacroEntries(const std::vector<std::string>& code);
 std::vector<MacroEntry> findAllMacroEntriesPreservingLinePositions(
     const std::vector<std::string>& code,

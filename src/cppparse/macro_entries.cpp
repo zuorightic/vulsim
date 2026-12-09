@@ -586,8 +586,56 @@ MacroEntry parseMacroFragment(const std::string &text, LinePosition origin) {
         else ++position.column;
     }
     auto entries = findAllMacroEntriesFromFlatCode(flat, true);
-    if (entries.size() != 1) throw VulException("Expected exactly one pipeline endpoint");
+    if (entries.size() != 1) throw VulException("Expected exactly one macro invocation");
     return entries.front();
+}
+
+std::vector<StatementMacro> findStatementMacros(const std::vector<std::string>& code,
+                                                const std::string& name) {
+    const auto flat = flattenCodeWithoutPreprocessorLines(code);
+    const auto& text = flat.text;
+    std::vector<StatementMacro> result;
+    size_t braces = 0;
+    size_t grouping = 0;
+    for (size_t pos = 0; pos < text.size();) {
+        const size_t after_literal = skipLiteralIfAt(text, pos);
+        if (after_literal != pos) {
+            pos = after_literal;
+            continue;
+        }
+        const size_t end_name = pos + name.size();
+        if (text.compare(pos, name.size(), name) != 0 ||
+            (pos > 0 && isIdentChar(text[pos - 1])) ||
+            (end_name < text.size() && isIdentChar(text[end_name]))) {
+            const char token = text[pos];
+            if (token == '{') ++braces;
+            if (token == '}' && braces > 0) --braces;
+            if (token == '(' || token == '[') ++grouping;
+            if ((token == ')' || token == ']') && grouping > 0) --grouping;
+            ++pos;
+            continue;
+        }
+        const size_t open = skipSpacesOnly(text, end_name);
+        if (open == text.size() || text[open] != '(') {
+            pos = end_name;
+            continue;
+        }
+        const size_t close = findMatchingByCounter(text, flat.pos, open, '(', ')');
+        const size_t end = skipSpacesOnly(text, close + 1);
+        if (end == text.size() || text[end] != ';')
+            throw VulException(name + " must end with ';' at " + locStr(flat.pos, pos));
+        const size_t prior = pos > 0 ? text.find_last_not_of(" \t\r\n", pos - 1) : std::string::npos;
+        const char previous = prior == std::string::npos ? ';' : text[prior];
+        const bool after_else = prior != std::string::npos && prior >= 3 &&
+            text.compare(prior - 3, 4, "else") == 0 && (prior == 3 || !isIdentChar(text[prior - 4]));
+        const bool starts_statement = previous == ';' || previous == '{' || previous == '}';
+        if (grouping || (!starts_statement && previous != ')' && previous != ':' && !after_else))
+            throw VulException(name + " must annotate a standalone statement at " + locStr(flat.pos, pos));
+        result.push_back({parseMacroFragment(text.substr(pos, close + 1 - pos), flat.pos[pos]),
+                          flat.pos[end], braces == 0 && starts_statement});
+        pos = end + 1;
+    }
+    return result;
 }
 
 std::vector<MacroEntry> findAllMacroEntries(const std::vector<std::string>& code) {

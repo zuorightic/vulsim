@@ -93,7 +93,7 @@ LogicRTLResult appendLogicRTL(
         }
         auto compiled = auto_pipeline.enabled
             ? generateAutoPipeline(unit, path, lib_include_dir, reset_inputs.output_reset_values, auto_pipeline, release)
-            : generateLogicRTLWithRTLzz(path, unit.top_function, lib_include_dir, unit.bindings, unroll_limit, release, use_circt, progress_callback, unit.latency - 1, true, reset_inputs.output_reset_values, false, unit.input_valid_name, unit.output_valid_name, arithmetic_request_file);
+            : generateLogicRTLWithRTLzz(path, unit.top_function, lib_include_dir, unit.bindings, unroll_limit, release, use_circt, progress_callback, unit.latency - 1, true, reset_inputs.output_reset_values, false, unit.input_valid_name, unit.output_valid_name, arithmetic_request_file, unit.fixed_port_stages);
         if (auto_pipeline.enabled && compiled.ok && !compiled.debug_codelines.empty()) {
             if (progress_callback) {
                 auto summary = compiled.debug_codelines.front();
@@ -149,6 +149,8 @@ LogicRTLResult appendLogicRTL(
             if (relative) line.replace(begin, end - begin, std::to_string(relative + offset + 1));
         }
         pipeline_debug.push_back("pipeline: " + unit.name + " latency=" + std::to_string(unit.latency) + " internal_stages=" + std::to_string(unit.latency - 1) + "\n");
+        for (const auto& [port, stage] : unit.fixed_port_stages)
+            pipeline_debug.push_back("transaction port=" + port + " stage=" + std::to_string(stage + 1) + "\n");
         pipeline_debug.insert(pipeline_debug.end(), compiled.debug_codelines.begin(), compiled.debug_codelines.end());
     }
     vulDebugNormalize(result.rtl_skeleten_codes, result.rtl_skeleten_debug);

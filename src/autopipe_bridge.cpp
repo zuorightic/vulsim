@@ -132,6 +132,22 @@ RTLzzLogicRTLResult generateAutoPipeline(
             {"mul_block_widths", options.mul_block_widths.empty() ? llvm::json::Value(nullptr) : llvm::json::Value(options.mul_block_widths)},
             {"add_limb_widths", options.add_limb_widths.empty() ? llvm::json::Value(nullptr) : llvm::json::Value(options.add_limb_widths)}
         };
+        if (!unit.requests.empty()) {
+            llvm::json::Object port_stages;
+            for (const auto& [port, stage] : unit.fixed_port_stages) port_stages[port] = stage;
+            llvm::json::Array transactions;
+            for (const auto& call : unit.requests) {
+                transactions.push_back(llvm::json::Object{
+                    {"port", call.port},
+                    {"valid_port", "__vul_transaction___vul_transaction_valid_" + call.port},
+                    {"stage", call.stage}, {"reserve_ratio", call.reserve},
+                    {"location", call.location.file + ":" + std::to_string(call.location.line) + ":" +
+                                 std::to_string(call.location.column)}
+                });
+            }
+            request["fixed_port_stages"] = std::move(port_stages);
+            request["transactions"] = std::move(transactions);
+        }
         const auto request_path = output / "request.json";
         {
             std::ofstream stream(request_path);

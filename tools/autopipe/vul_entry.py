@@ -90,9 +90,12 @@ def select(request_file):
     native_source = output / 'source.cpp'
     native_source.write_text(source)
     source_request = output / 'source-request.json'
-    write(source_request, dict(version='D-source-metadata-v1', source=dict(
+    source_metadata = dict(
         source=str(native_source), source_label=request['source_file'], top=request['top'],
-        iv=iv, ov=ov, reset=reset, generated_source_sha256=sha(native_source))))
+        iv=iv, ov=ov, reset=reset, generated_source_sha256=sha(native_source))
+    if request.get('transactions'):
+        source_metadata.update(fixed_port_stages=request['fixed_port_stages'], transactions=request['transactions'])
+    write(source_request, dict(version='D-source-metadata-v1', source=source_metadata))
     selection = generate(SimpleNamespace(
         workload=None, source_request=source_request, platform=request['platform'],
         period_ps=float(request['period_ps']), latency=request['L'], method='D',
@@ -102,7 +105,7 @@ def select(request_file):
     definitions, instance, resets = embedded_core(selection, request)
     (output / 'selected-core.sv').write_text(definitions)
     (output / 'instance.sv').write_text(instance)
-    write(output / 'result.json', dict(
+    result = dict(
         schema='vul-autopipe-result-v1', platform=request['platform'], L=request['L'],
         T_clk_ps=request['period_ps'], selection_status=selection['selection_status'],
         summary=(f"{request['platform']} {selection['selection_status']}: predicted period "
@@ -117,7 +120,13 @@ def select(request_file):
         VUL_boundary_registers_reused=True, additional_register_cycles=0,
         grammar=selection['search_grammar'],
         qualification=selection['qualification'], full_D_ready=selection['full_D_ready'],
-        backend_calls=0, R1_R5_enabled=False))
+        backend_calls=0, R1_R5_enabled=False)
+    if request.get('transactions'):
+        result['transactions'] = request['transactions']
+        result['fixed_port_stages'] = request['fixed_port_stages']
+        result['prediction_scope'] = ('PIPELINE kernel and boundary registers; '
+                                      'service valid/ARG/RESP paths represented by declared time reserves')
+    write(output / 'result.json', result)
     if request.get('release', False):
         for path in output.rglob('*.cpp'):
             path.unlink()

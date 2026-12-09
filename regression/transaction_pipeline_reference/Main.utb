@@ -1,0 +1,96 @@
+#include <cstdio>
+#include <cstdlib>
+#include <vector>
+#include <run.hpp>
+
+TOP("Top.vul");
+PROJECT(".");
+REQUEST(push, ARG(uint32_t) value, ARG(bool) valid);
+QUERY(observe, Observation);
+
+SIMULATION() {
+    struct Input { uint32_t value; bool valid; };
+    std::vector<Input> submitted;
+    Observation expected{};
+    int cycle = 0;
+
+    auto check = [&](const char* phase) {
+        const auto got = observe();
+        if (got.plain.valid != expected.plain.valid ||
+            got.plain.value != expected.plain.value ||
+            got.manual.valid != expected.manual.valid ||
+            got.manual.value != expected.manual.value ||
+            got.req1_count != expected.req1_count || got.req1_arg != expected.req1_arg ||
+            got.req1_resp != expected.req1_resp || got.req2_count != expected.req2_count ||
+            got.req2_arg != expected.req2_arg) {
+            std::fprintf(stderr,
+                         "TRANSACTION REFERENCE FAIL edge=%d phase=%s\n"
+                         "plain valid/value=%d/%u expected=%d/%u, manual=%d/%u expected=%d/%u\n"
+                         "req1 count/arg/resp=%u/%u/%u expected=%u/%u/%u, "
+                         "req2 count/arg=%u/%u expected=%u/%u\n",
+                         cycle, phase, got.plain.valid, got.plain.value,
+                         expected.plain.valid, expected.plain.value,
+                         got.manual.valid, got.manual.value, expected.manual.valid, expected.manual.value,
+                         got.req1_count, got.req1_arg, got.req1_resp,
+                         expected.req1_count, expected.req1_arg, expected.req1_resp,
+                         got.req2_count, got.req2_arg, expected.req2_count, expected.req2_arg);
+            std::exit(1);
+        }
+        return got;
+    };
+
+    auto trace = [&](const char* event, Input input, bool req1, bool req2, const Observation& got) {
+        std::printf("TRACE %s,%d,%u,%d,%d,%u,%u,%d,%u,%u,%u,%d,%u,%d,%u\n",
+                    event, cycle, input.value, input.valid,
+                    req1, req1 ? got.req1_arg : 0u, req1 ? got.req1_resp : 0u,
+                    req2, req2 ? got.req2_arg : 0u, got.req1_count, got.req2_count,
+                    got.plain.valid, got.plain.value, got.manual.valid, got.manual.value);
+    };
+
+    auto reset = [&] {
+        sim_reset();
+        submitted.clear();
+        expected = {};
+        expected.plain.value = 26u; // Plain PIPELINE computes its reset output from IREG=5.
+        trace("reset", {}, false, false, check("reset"));
+    };
+
+    auto step = [&](Input input) {
+        push(input.value, input.valid);
+        const auto before = check("after setnext, before Commit");
+        submitted.push_back(input);
+        auto at_offset = [&](size_t offset) {
+            return offset < submitted.size() ? submitted[submitted.size() - 1 - offset] : Input{};
+        };
+        const Input req1 = at_offset(1);
+        const Input req2 = at_offset(3);
+        if (req1.valid) {
+            ++expected.req1_count;
+            expected.req1_arg = req1.value;
+            expected.req1_resp = 3u * req1.value + 1u;
+        }
+        expected.plain.valid = req2.valid;
+        expected.manual.valid = req2.valid;
+        if (req2.valid) {
+            ++expected.req2_count;
+            expected.req2_arg = 3u * req2.value + 11u;
+            expected.plain.value = expected.req2_arg;
+            expected.manual.value = expected.req2_arg;
+        }
+        sim_nextcycle();
+        const auto got = check("after Commit");
+        trace("edge", input, got.req1_count != before.req1_count, got.req2_count != before.req2_count, got);
+        ++cycle;
+    };
+
+    std::puts("TRACE event,edge,input,iv,req1,req1_arg,req1_resp,req2,req2_arg,"
+              "req1_count,req2_count,plain_ov,plain_output,manual_ov,manual_output");
+    reset();
+    const Input burst[] = {{11, true}, {22, true}, {33, true}, {65535, false}, {44, true},
+                           {}, {}, {}, {55, true}, {}};
+    for (const auto& input : burst) step(input);
+    reset(); // Input 55 has issued req1. Its req2 is still pending.
+    const Input restart[] = {{66, true}, {}, {}, {}};
+    for (const auto& input : restart) step(input);
+    std::puts("TRANSACTION REFERENCE PASS");
+}

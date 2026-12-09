@@ -85,8 +85,24 @@ void _procRegisters(RTLGenContext &ctx) {
             int reset_count = reg.dims.empty() ? 1 : static_cast<int>(reg.dims[0]);
             for (int i=0; i<reset_count; ++i) ctx.rtl_logic.push_back("    __vul_pipeline_q_" + reg.name + (reg.dims.empty() ? "" : "[" + std::to_string(i) + "]") + " <= __vul_pipeline_reset_" + reg.name + "_" + std::to_string(i) + ";\n");
             ctx.rtl_logic.push_back("  end else begin\n");
-            if (reg.dims.empty()) ctx.rtl_logic.push_back("  __vul_pipeline_q_" + reg.name + " <= __vul_pipeline_d_" + reg.name + ";\n");
-            else ctx.rtl_logic.push_back("  for (int i = 0; i < " + std::to_string(reg.dims[0]) + "; ++i) __vul_pipeline_q_" + reg.name + "[i] <= __vul_pipeline_d_" + reg.name + "[i];\n");
+            string valid_guard;
+            if (reg.role == VulRegisterRole::Output) {
+                const auto pipe = std::find_if(ctx.module.pipelines.begin(), ctx.module.pipelines.end(), [&](const auto& p) {
+                    return !p.requests.empty() && std::find(p.endpoints.begin(), p.endpoints.end(), reg.name) != p.endpoints.end();
+                });
+                if (pipe != ctx.module.pipelines.end()) {
+                    valid_guard = "if (" + implicitPipelineValidWire(pipe->name) + ") ";
+                    for (const auto& endpoint : ctx.module.registers) {
+                        if (endpoint.role == VulRegisterRole::OutputValid &&
+                            std::find(pipe->endpoints.begin(), pipe->endpoints.end(), endpoint.name) != pipe->endpoints.end()) {
+                            valid_guard = "if (__vul_pipeline_d_" + endpoint.name + ") ";
+                            break;
+                        }
+                    }
+                }
+            }
+            if (reg.dims.empty()) ctx.rtl_logic.push_back("  " + valid_guard + "__vul_pipeline_q_" + reg.name + " <= __vul_pipeline_d_" + reg.name + ";\n");
+            else ctx.rtl_logic.push_back("  " + valid_guard + "for (int i = 0; i < " + std::to_string(reg.dims[0]) + "; ++i) __vul_pipeline_q_" + reg.name + "[i] <= __vul_pipeline_d_" + reg.name + "[i];\n");
             ctx.rtl_logic.push_back("  end\nend\n");
             string type = "Int<" + std::to_string(width) + ">";
             if (!reg.dims.empty()) type = "std::array<" + type + ", " + std::to_string(reg.dims[0]) + ">";

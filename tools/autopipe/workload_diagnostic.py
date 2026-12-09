@@ -212,13 +212,17 @@ def state_projection(graph,state,L,target):
     # Valid slots carry the input graph node even at the external capture.
     # Its RTL name can differ from the source port after identifier sanitization.
     valid_origins = {slot['origin'] for slot in state['slots'] if slot['valid']}
-    ports = [p for p in graph.ports if p['input'] and valid_origins.isdisjoint(p['nodes'])]
+    transaction_ports = state.get('fixed_port_stages', {})
+    ports = [p for p in graph.ports if p['input'] and p['name'] not in transaction_ports
+             and valid_origins.isdisjoint(p['nodes'])]
     widths=[p['width'] for p in ports];input_bits=sum(widths)
     owners={name:dict(data_bits=0,data_signals=0,valid_bits=0,enable_domains=0,reset_one_bits=0)
             for name in ('input_service','native_state','external_state')}
     owners['input_service'].update(data_bits=input_bits,data_signals=len(widths),valid_bits=1,enable_domains=len(widths)+1)
     words=[[] for _ in range(L)];ones=[0]*L
     for slot in state['slots']:
+        if slot['external_capture'] and slot.get('name') in transaction_ports:
+            continue
         f=owners['external_state' if slot['external_capture'] else 'native_state']
         if slot['valid']:f['valid_bits']+=slot['variable_bits'];continue
         f['data_bits']+=slot['variable_bits'];f['data_signals']+=int(slot['variable_bits']>0)
@@ -370,10 +374,16 @@ def evaluate(graph,view,state,owners,prices,*,static_cal=False,owner_queries=Non
     else:
         S=state_price(bundle,projection,sum(area.values()))
     boundaries=bundle.get('data_path_boundary_ps', bundle['S']['data_boundary_ps']);complete=[]
+    transaction_reserve = owners.get('transaction_reserve_ps')
     for stage,d in enumerate(stages):
         boundary=boundaries['native_state->external_state'] if stage==L-1 else boundaries['input_service->native_state'] if stage==0 else boundaries['native_state->native_state']
         checks=[d+boundary]+[c['required_ps'] for c in S['controls'] if c['stage']==stage]
-        complete.append(dict(stage=stage,comb_delay_ps=d,boundary_ps=boundary,required_ps=max(checks)+S['reserve_ps']))
+        row = dict(stage=stage,comb_delay_ps=d,boundary_ps=boundary,required_ps=max(checks)+S['reserve_ps'])
+        if transaction_reserve is not None:
+            row['transaction_reserve_ps'] = transaction_reserve[stage]
+            row['internal_budget_ps'] = target - transaction_reserve[stage]
+            row['required_ps'] += transaction_reserve[stage]
+        complete.append(row)
     port_required=max(c['required_ps'] for c in S['controls'] if c['stage'] in (-1,L))+S['reserve_ps']
     required=max(port_required,max(s['required_ps'] for s in complete));violation=max(0.,required-target)
     return dict(version=VERSION,status='diagnostic_complete',qualified=False,static_cal=static_cal,

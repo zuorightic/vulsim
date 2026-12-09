@@ -19,6 +19,7 @@ from .workload_equivalent import score_key
 from .workload_platform_entry import rebind_owners
 from .workload_v10_replay import retarget
 from .candidate_grammar import resolve
+from .transaction_budget import stage_reservations
 
 
 class IneligibleMulTemplate(ValueError):
@@ -48,6 +49,9 @@ class Generation:
                                    g_load_rules=G_LOAD_RULES, operator_known_bit_rules=KNOWN_BIT_RULES)
         self.source_request = (EXAMPLES / args.workload / 'request.json' if args.workload else args.source_request).resolve()
         doc = read(self.source_request)
+        self.transactions = doc['source'].get('transactions', [])
+        self.fixed_port_stages = doc['source'].get('fixed_port_stages', {})
+        self.transaction_reserve_ps = None
         source = Path(doc['source']['source'])
         if not source.is_absolute():
             source = self.source_request.parent / source
@@ -126,6 +130,9 @@ class Generation:
             owners = rebind_owners(owners, self.args.platform)
             for region in owners['G_regions']:
                 region['query'].update(target_platform=self.args.platform, profile_sha256=owners['profile_sha256'])
+        if self.transactions:
+            state['fixed_port_stages'] = self.fixed_port_stages
+            owners['transaction_reserve_ps'] = self.transaction_reserve_ps
         return Graph(read(row['graph'])), dict(placement=row['placement']), state, owners
 
     def pool(self):
@@ -133,6 +140,12 @@ class Generation:
         candidates = []
         seen = set()
         ineligible = []
+        stage_fractions = None
+        if self.transactions:
+            original = self.export(0, 0)
+            self.transaction_reserve_ps = stage_reservations(
+                read(original / 'graph.json'), self.transactions, self.args.latency, self.args.period_ps)
+            stage_fractions = [1 - reserve / self.args.period_ps for reserve in self.transaction_reserve_ps]
 
         def add(row):
             if row['rtl_sha256'] not in seen:
@@ -153,15 +166,16 @@ class Generation:
             graph = Graph(raw)
             weights = {n['id']:static_node(graph, n) for n in graph.nodes}
             units = read(native / 'scheduling-units.json')['units']
-            placements = balanced(raw, units, self.args.latency, weights)
-            try:
-                depth = depth_schedule(raw, units, self.args.latency, weights)
-            except ValueError as error:
-                if 'depth cannot fill' not in str(error) and 'arithmetic-empty stage' not in str(error):
-                    raise
-            else:
-                if depth not in placements:
-                    placements.append(depth)
+            placements = balanced(raw, units, self.args.latency, weights, stage_fractions)
+            if not self.transactions:
+                try:
+                    depth = depth_schedule(raw, units, self.args.latency, weights)
+                except ValueError as error:
+                    if 'depth cannot fill' not in str(error) and 'arithmetic-empty stage' not in str(error):
+                        raise
+                else:
+                    if depth not in placements:
+                        placements.append(depth)
             rows = self.rows(native, number, grammar)
             balanced_rows = self.rows(self.export(block, limb, placements), number, grammar, 'balanced_static')
             rows.extend(balanced_rows)
@@ -181,7 +195,7 @@ class Generation:
                 members = groups.get(owner['node'], [owner['node']])
                 for node in members:
                     pressure_weights[node] = owner['delay_ps'] / len(members)
-            pressure = balanced(raw, units, self.args.latency, pressure_weights)[:2]
+            pressure = balanced(raw, units, self.args.latency, pressure_weights, stage_fractions)[:2]
             for row in self.rows(self.export(block, limb, pressure), number, grammar, 'model_pressure_balanced'):
                 add(row)
             self.remaining()

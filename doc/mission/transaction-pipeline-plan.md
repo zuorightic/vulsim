@@ -54,6 +54,8 @@
 
 ### 3.1 冻结用例与周期口径
 
+[逐拍参考、冻结用例与实测结果](transaction-pipeline-baseline.md)
+
 1. 用现有无事务 `PIPELINE` 测出 `setnext`、输入 Commit、首个计算区间和 OREG 生效的关系。用现有普通 `REQUEST` 核对被调用方的同拍执行和 `RESP` 写出。
 2. 冻结首批用例的周期表、输入与 valid 序列、预留比例、预期级内预算、有效输出和复位预期。分别保存反向数据依赖、同拍多驱动和预留超出可用时间的反例。复算 `0.2 × 1000 ps = 200 ps` 以及该级的 `800 ps` 内部预算。
 3. 记录原生流水线、普通模块、`--circt` 和既有 AutoPipe 用例的生成与功能基线。以提交输入的边沿对齐两个仿真入口。交付可独立比较的逐拍参考和基线结果。[现有流水线回归](../../regression/generator_pipeline.py) · [生成基线](../../regression/generator_rtl_baseline.py)

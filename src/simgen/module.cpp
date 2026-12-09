@@ -15,11 +15,92 @@
 #include "detail.hpp"
 #include "debugmap.hpp"
 #include <algorithm>
+#include <iomanip>
+#include <limits>
+#include <sstream>
 
 namespace simgen {
 using namespace detail;
 
 namespace detail {
+
+namespace {
+
+vector<string> coroutineBody(const VulStaticPipeline& pipe) {
+    return rewritePipelineRequests(pipe, [](const auto& request) {
+        const auto& location = request.location;
+        std::ostringstream call;
+        call << "/* AT_STAGE(" << request.stage << ", "
+             << std::setprecision(std::numeric_limits<double>::max_digits10) << request.reserve
+             << ") */ co_await vulstorage::PipelineRequest{__vul_start + " << request.stage - 1 << ", "
+             << std::quoted(location.file + ":" + std::to_string(location.line) + ":" +
+                            std::to_string(location.column))
+             << ", [&] { __vul_owner->" << request.port << "(";
+        for (size_t i = 0; i < request.arguments.size(); ++i) {
+            if (i != 0) call << ", ";
+            call << request.arguments[i];
+        }
+        call << "); }};";
+        return call.str();
+    });
+}
+
+void emitTransactionPipeline(ModuleGenContext& ctx, const VulStaticPipeline& pipe) {
+    const string prefix = "__vul_pipeline_" + pipe.name;
+    auto& decl = ctx.decl_private_field;
+    string capture_parameters;
+    string captured_inputs;
+    string output_members;
+    string output_locals;
+    string input_valid = "true";
+    string writes;
+    string resets;
+    for (const auto& endpoint : pipe.endpoints) {
+        const auto it = std::find_if(ctx.mod.registers.begin(), ctx.mod.registers.end(),
+            [&](const auto& reg) { return reg.name == endpoint; });
+        const auto& reg = *it;
+        const string storage = "__vul_store_" + endpoint;
+        const string type = reg.signature.toString();
+        if (pipelineInput(reg.role)) {
+            capture_parameters += ", const " + type + " " + endpoint;
+            captured_inputs += ", " + storage + ".get()";
+            if (reg.role == VulRegisterRole::InputValid) input_valid = storage + ".get()";
+            continue;
+        }
+        resets += storage + "._set_reset_value({});\n" + storage + "._reset();\n";
+        if (reg.role == VulRegisterRole::OutputValid) {
+            writes += storage + ".setnext(__vul_value != nullptr);\n";
+        } else {
+            output_members += type + " " + endpoint + "{};\n";
+            output_locals += "auto& " + endpoint + " = __vul_result." + endpoint + ";\n";
+            writes += "if (__vul_value) " + storage + ".setnext(__vul_value->" + endpoint + ");\n";
+        }
+    }
+    const string output = prefix + "_output";
+    const string scope = prefix + "_scope";
+    const string queue = prefix + "_queue";
+    decl.push_back("struct " + output + " {\n" + output_members + "};\n");
+    decl.push_back("struct " + scope + " {\n");
+    vulDebugAppendLines(decl, ctx.decl_private_field_debug, ctx.mod.helper_codes, ctx.mod.helper_codes_debug);
+    decl.push_back("vulstorage::PipelineTask compute(" + ctx.mod_class_name +
+                   "* __vul_owner, uint64_t __vul_start, " + output + "& __vul_result" +
+                   capture_parameters + ") {\n");
+    decl.push_back(output_locals);
+    vulDebugAppendLines(decl, ctx.decl_private_field_debug, coroutineBody(pipe), pipe.codelines_debug);
+    decl.push_back("}\n};\n");
+    decl.push_back("vulstorage::PipelineTaskQueue<" + scope + ", " + output + ", " +
+                   std::to_string(pipe.latency) + "> " + queue + ";\n");
+    decl.push_back("void " + prefix + "_execute() {\n");
+    decl.push_back(queue + ".execute(" + input_valid + ",\n");
+    decl.push_back("[&](auto& __vul_scope, auto& __vul_result, uint64_t __vul_cycle) {\n");
+    decl.push_back("return __vul_scope.compute(this, __vul_cycle, __vul_result" + captured_inputs + ");\n");
+    decl.push_back("}, [&](const auto* __vul_value) {\n" + writes + "});\n}\n");
+    decl.push_back("void " + prefix + "_reset() {\n" + queue + ".reset();\n" + resets + "}\n");
+    ctx.impl_commit_field.push_back(queue + ".commit();\n");
+    ctx.impl_reg_reset_field.push_back(prefix + "_reset();\n");
+}
+
+} // namespace
 
 void emitLocalDeclarations(ModuleGenContext &ctx) {
     const auto &mod = ctx.mod;
@@ -63,6 +144,10 @@ void emitTicksAndHelpers(ModuleGenContext &ctx) {
     }
 
     for (const auto &pipe : mod.pipelines) {
+        if (!pipe.requests.empty()) {
+            emitTransactionPipeline(ctx, pipe);
+            continue;
+        }
         const string prefix = "__vul_pipeline_" + pipe.name;
         decl_private_field.push_back("struct " + prefix + "_scope {\n");
         vulDebugAppendLines(decl_private_field, decl_private_field_debug, mod.helper_codes, mod.helper_codes_debug);
@@ -186,6 +271,9 @@ StaticModuleCodeHpp genStaticModuleCodeHpp(const VulStaticModuleInstance &origin
     decl.push_back("#include \"common.h\"\n");
     decl.push_back("#include \"header.hpp\"\n");
     decl.push_back("#include \"vullib.h\"\n");
+    if (std::any_of(mod.pipelines.begin(), mod.pipelines.end(),
+                    [](const auto& pipe) { return !pipe.requests.empty(); }))
+        decl.push_back("#include \"pipeline_task.hpp\"\n");
     decl.push_back("#include <stdexcept>\n");
     decl.push_back("\n");
 

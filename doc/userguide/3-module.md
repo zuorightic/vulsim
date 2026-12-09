@@ -654,7 +654,7 @@ QUEUE(q, uint32_t, 8, enq_width=3, deq_width=2);
 
 ## 3.10 流水线块 PIPELINE
 
-`PIPELINE` 在模块实现或选定的 VERSION 中声明一个持续运行的计算流水线。其函数体只能访问输入参数、输出参数、类型、配置常量以及 header／HELPER 中的帮助函数，不能访问其他 VUL 组件或调用外部事务。
+`PIPELINE` 在模块实现或选定的 VERSION 中声明流水线。函数体可以访问流水线端点、类型、配置常量及 header／HELPER 中的计算函数。通过 `AT_STAGE` 可以在指定级调用模块声明的 `REQUEST`。
 
 ```cpp
 PIPELINE(name=example, latency=3,
@@ -685,4 +685,28 @@ IVALID／OVALID 可同时省略；出现任一声明时，必须各声明且仅�
 
 ### 初始化与复位
 
-IREG 遵循声明复位值，IVALID 初始化及复位为 false。OREG 禁止用户复位块，其复位值自动由整组输入复位值运行组合函数得到。复位后，输出和内部状态保持这些推导值。
+IREG 遵循声明复位值，IVALID 初始化及复位为 false。OREG 禁止用户复位块。纯计算流水线用整组输入复位值运行组合函数得到 OREG 复位值。带事务流水线复位时清空在途实例、数据和有效位，`OREG` 从零起步。
+
+### 固定级事务
+
+`AT_STAGE(级号, 预留比例, 请求调用)` 注解一条独立的调用语句。级号支持 CONFIG／PARAMETER 整数表达式，范围是 `1` 到 `latency`。预留比例是 `[0, 1]` 内的常量。首版调用模块中无握手的标量 `REQUEST`，通过既有的 `RESP` 输出参数取得当拍响应。
+
+```cpp
+REQUEST(req1, ARG(uint32_t) value, RESP(uint32_t) response);
+REQUEST(req2, ARG(uint32_t) value);
+
+PIPELINE(staged, 3, IREG(input_value, uint32_t), IVALID(input_valid),
+         OREG(output_value, uint32_t), OVALID(output_valid)) {
+    uint32_t a = 0;
+    AT_STAGE(1, 0.2, req1(input_value, a));
+    uint32_t b = a + 10u;
+    AT_STAGE(3, 0.2, req2(b));
+    output_value = b;
+}
+```
+
+输入提交边沿为 `N` 时，示例分别在 `N+1`、`N+3` 执行两个请求，并在 `N+3` 提交有效输出。`if` 分支跳过的调用和空拍都不驱动请求。触发复位时，在途实例及其尚未发出的请求被取消。若省略有效位，流水线从复位释放后的首个计算区间开始每拍接收一笔输入。
+
+`vulsimgen` 生成 C++20 协程，按实际执行路径在指定拍恢复。普通 `vulrtlgen` 按固定级、依赖和静态权重放置计算。`--auto-pipeline` 还按预留比例限制候选的级内时间预算。目标周期为 `1000 ps` 时，`0.2` 留出 `200 ps` 的事务时间和 `800 ps` 的内部时间。AutoPipe 将同一执行路径上的请求预留相加，对可证明互斥的路径取最大值。
+
+首版的端口冲突检查将同一请求端口的多处调用保守地视为潜在冲突。需要分别建模多个可推进的事务时，可声明独立端口。固定级表达的覆盖范围和逐拍验证见[基线与最小用例](../mission/transaction-pipeline-baseline.md)。

@@ -13,6 +13,9 @@ from .workload_diagnostic import functional_circuit
 
 from .prospective_cell_cover import cover
 
+FAMILIES = {'mul': 'Mul', 'add': 'Add', 'adc': 'Add', 'sub': 'Sub', 'ult': 'Compare',
+            'ule': 'Compare', 'eq': 'Compare', 'mux': 'Mux', 'G': 'G'}
+
 class Adapter:
     def __init__(self,graph,owners,prices,contract,inversion=InversionConfig()):
         if contract['operator_response_refitted'] or contract['application_PPA_used'] or contract['profile_sha256']!=prices.bundle['profile_sha256']:
@@ -75,7 +78,7 @@ class Adapter:
         key=(node,budget)
         if key in self.cache:return self.cache[key]
         kind,q=self.rows[node];op=q['local_context']['producer']['operation'] if kind=='operator' else 'G'
-        family={'mul':'Mul','add':'Add','adc':'Add','sub':'Sub','ult':'Compare','ule':'Compare','eq':'Compare','mux':'Mux','G':'G'}.get(op)
+        family=FAMILIES.get(op)
         if family is None:raise ValueError('uncovered family '+op)
         shell=self.contract['families'][family];h=shell['H_char_ps'];alpha=shell['alpha'];consumers=self.consumers[node]
         def window(t):
@@ -97,5 +100,16 @@ class Adapter:
 
 
 def optimize(graph,view,state,owners,prices,contract,**kwargs):
+    fixed = []
+    if 'transaction_reserve_ps' in owners:
+        # A priced operator can lack an equivalent-period sampling contract.
+        # Its delay still consumes the stage window at the requested period.
+        fixed = [row['node'] for row in owners['operators']
+                 if FAMILIES.get(row['query']['local_context']['producer']['operation']) not in contract['families']]
+        if fixed:
+            owners = dict(owners, fixed_period_owners=fixed)
     with patch.object(equivalent,'CharacterizationAdapter',lambda *a,**k:Adapter(graph,*a,**k)):
-        return equivalent.optimize(graph,view,state,owners,prices,contract,**kwargs)
+        result = equivalent.optimize(graph,view,state,owners,prices,contract,**kwargs)
+    if fixed:
+        result['fixed_period_owners'] = fixed
+    return result
