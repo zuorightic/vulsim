@@ -35,11 +35,16 @@ void staticalizeResources(InstantiationContext &ctx);
 void staticalizeChildren(InstantiationContext &ctx);
 void staticalizeTicks(InstantiationContext &ctx);
 void staticalizeConnections(InstantiationContext &ctx);
+vector<VulTempPipelineRequest> parsePipelineRequests(const vector<string>& lines, const VulDebugLocs& debug);
+vector<VulTempPipeline> expandPipelineControl(InstantiationContext& ctx);
 
 string joinCode(const vector<string> &lines);
 vector<std::pair<size_t, string>> transactionCallIndices(string text, const string &name,
                                                         bool unqualified_only = false);
 string activeConstexprCode(string text, const VulStaticConfigLib &config);
+size_t balancedEnd(const string& text, size_t start, char open, char close);
+bool keywordAt(const string& text, size_t position, const string& keyword);
+size_t statementEnd(const string& text, size_t position);
 string pipelineRequestCode(const VulStaticPipeline& pipe, vector<size_t>& line_starts);
 void classifyPipelineRequests(VulStaticPipeline& pipe, const string& source, const string& text,
                               const vector<size_t>& line_starts);

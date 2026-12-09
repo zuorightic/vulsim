@@ -1,6 +1,56 @@
 #include "detail.hpp"
+#include "cppparse.hpp"
 
 #include <sstream>
+
+vector<VulTempPipelineRequest> vulmodule::detail::parsePipelineRequests(
+    const vector<string>& lines, const VulDebugLocs& debug) {
+    auto markers = cppparse::findStatementMacros(lines, "AT_STAGE");
+    auto relative = cppparse::findStatementMacros(lines, "AFTER_CYCLES");
+    markers.insert(markers.end(), std::make_move_iterator(relative.begin()), std::make_move_iterator(relative.end()));
+    std::sort(markers.begin(), markers.end(), [](const auto& left, const auto& right) {
+        const auto& a = left.entry.pos;
+        const auto& b = right.entry.pos;
+        return std::tie(a.line, a.column) < std::tie(b.line, b.column);
+    });
+    auto sourceLocation = [&](const cppparse::LinePosition& pos) {
+        auto loc = debug.at(pos.line);
+        loc.column += pos.column;
+        return loc;
+    };
+    vector<VulTempPipelineRequest> requests;
+    for (const auto& marker : markers) {
+        const auto& annotation = marker.entry.name;
+        const auto loc = sourceLocation(marker.entry.pos);
+        VulErrorContextGuard guard(annotation + " at " + loc.file + ":" + std::to_string(loc.line) + ":" +
+                                   std::to_string(loc.column));
+        const auto& args = marker.entry.args;
+        if (args.size() != 3 && args.size() != 4)
+            throw VulException(annotation + " expects a cycle constraint, a reserve ratio, a REQUEST call and an optional acceptance target");
+        const auto& callee = marker.entry.arg_pos[2];
+        const auto call = cppparse::parseMacroFragment(args[2], callee);
+        if (call.has_body) throw VulException(annotation + " expects a direct REQUEST call");
+        if (call.name == "AT_STAGE" || call.name == "AFTER_CYCLES")
+            throw VulException(annotation + " annotation cannot be nested");
+        VulTempPipelineRequest request;
+        request.port = call.name;
+        request.arguments = call.args;
+        if (args.size() == 4) {
+            request.acceptance_target = args[3];
+            if (request.acceptance_target.empty())
+                throw VulException(annotation + " acceptance target must be a writable expression");
+        }
+        request.location = sourceLocation(callee);
+        request.begin = {marker.entry.pos.line, marker.entry.pos.column};
+        request.callee = {callee.line, callee.column};
+        request.end = {marker.end.line, marker.end.column};
+        request.stage_expression = args[0];
+        request.reserve_literal = args[1];
+        request.relative = annotation == "AFTER_CYCLES";
+        requests.push_back(std::move(request));
+    }
+    return requests;
+}
 
 string describePipelineRequest(const VulStaticPipeline& pipe, const VulStaticPipelineRequest& request) {
     const auto& loc = request.location;
@@ -26,19 +76,32 @@ string vulmodule::detail::pipelineRequestCode(const VulStaticPipeline& pipe, vec
 }
 
 vector<string> rewritePipelineRequests(const VulStaticPipeline& pipe,
-    const std::function<string(const VulStaticPipelineRequest&)>& replace) {
+    const std::function<string(const VulStaticPipelineRequest&)>& replace, bool coroutine) {
     vector<size_t> starts;
     string text = vulmodule::detail::pipelineRequestCode(pipe, starts);
+    auto early_return = coroutine ? pipe.early_returns.rbegin() : pipe.early_returns.rend();
+    auto rewrite_returns_after = [&](size_t offset) {
+        while (early_return != pipe.early_returns.rend()) {
+            const auto position = starts.at(early_return->first) + early_return->second;
+            if (position < offset) break;
+            text.insert(position, "co_");
+            ++early_return;
+        }
+    };
     for (auto it = pipe.requests.rbegin(); it != pipe.requests.rend(); ++it) {
         const auto& request = *it;
         const auto start = starts.at(request.begin.first) + request.begin.second;
         const auto end = starts.at(request.end.first) + request.end.second + 1;
+        rewrite_returns_after(end);
         string replacement = replace(request);
+        if (!request.acceptance_target.empty())
+            replacement = "(" + request.acceptance_target + ") = " + replacement;
         const size_t old_lines = request.end.first - request.begin.first;
         const size_t new_lines = std::count(replacement.begin(), replacement.end(), '\n');
         if (old_lines > new_lines) replacement.append(old_lines - new_lines, '\n');
         text.replace(start, end - start, replacement);
     }
+    rewrite_returns_after(0);
     vector<string> lines;
     std::istringstream body(text);
     for (string line; std::getline(body, line);) lines.push_back(line + "\n");

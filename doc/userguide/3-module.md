@@ -654,7 +654,7 @@ QUEUE(q, uint32_t, 8, enq_width=3, deq_width=2);
 
 ## 3.10 流水线块 PIPELINE
 
-`PIPELINE` 在模块实现或选定的 VERSION 中声明流水线。函数体可以访问流水线端点、类型、配置常量及 header／HELPER 中的计算函数。通过 `AT_STAGE` 可以在指定级调用模块声明的 `REQUEST`。
+`PIPELINE` 在模块实现或选定的 VERSION 中声明流水线。函数体可以访问流水线端点、类型、配置常量及 header／HELPER 中的计算函数。通过 `AT_STAGE` 和 `AFTER_CYCLES` 可以在指定级调用模块声明的 `REQUEST`。
 
 ```cpp
 PIPELINE(name=example, latency=3,
@@ -681,7 +681,7 @@ IVALID／OVALID 可同时省略；出现任一声明时，必须各声明且仅�
 
 父项目生成两侧寄存器，RTLZZ 插入 latency−1 级内部寄存器。simgen 通过 latency−1 级值缓冲模拟相同延迟；无 valid 时每周期计算，声明 valid 时只对有效输入计算。
 
-流水线每周期推进，没有暂停或握手。OVALID 为 false 时数据不作保证。simgen 中，IVALID 为 false 时跳过组合函数，队尾无效时不写 OREG，但 valid 每周期正常推进。未写入的 IREG 和 IVALID 保持原值；IVALID 不会自动清零，需要发送单周期脉冲时应在下一周期明确写入 false。
+流水线每周期推进。OVALID 为 false 时数据不作保证。simgen 中，IVALID 为 false 时跳过组合函数，队尾无效时不写 OREG，但 valid 每周期正常推进。未写入的 IREG 和 IVALID 保持原值；IVALID 不会自动清零，需要发送单周期脉冲时应在下一周期明确写入 false。
 
 ### 初始化与复位
 
@@ -689,7 +689,7 @@ IREG 遵循声明复位值，IVALID 初始化及复位为 false。OREG 禁止用
 
 ### 固定级事务
 
-`AT_STAGE(级号, 预留比例, 请求调用)` 注解一条独立的调用语句。级号支持 CONFIG／PARAMETER 整数表达式，范围是 `1` 到 `latency`。预留比例是 `[0, 1]` 内的常量。首版调用模块中无握手的标量 `REQUEST`，通过既有的 `RESP` 输出参数取得当拍响应。
+`AT_STAGE(级号, 预留比例, 请求调用)` 注解一条独立的标量 `REQUEST` 调用语句。级号支持 CONFIG／PARAMETER 整数表达式，范围是 `1` 到 `latency`。预留比例是 `[0, 1]` 内的常量。响应通过既有的 `RESP` 输出参数取得。
 
 ```cpp
 REQUEST(req1, ARG(uint32_t) value, RESP(uint32_t) response);
@@ -709,6 +709,52 @@ PIPELINE(staged, 3, IREG(input_value, uint32_t), IVALID(input_valid),
 
 `vulsimgen` 生成 C++20 协程，按实际执行路径在指定拍恢复。普通 `vulrtlgen` 按固定级、依赖和静态权重放置计算。`--auto-pipeline` 还按预留比例限制候选的级内时间预算。目标周期为 `1000 ps` 时，`0.2` 留出 `200 ps` 的事务时间和 `800 ps` 的内部时间。AutoPipe 将同一执行路径上的请求预留相加，对可证明互斥的路径取最大值。
 
-同一端口可以在同一级的互斥 `if/else` 分支各调用一次。即使分支在单个实例内互斥，同一端口的调用若放在不同级，也会因连续输入的实例重叠而被报告为冲突。沿一条可执行路径，固定级按源码顺序保持不递减。同级的后续调用可以使用前一个调用写出的 `RESP`。首版固定级调用要求独立语句，循环或 `switch` 内的固定级调用会在生成前报错。
+同一端口可以在同一级的互斥 `if/else` 分支各调用一次。即使分支在单个实例内互斥，同一端口的调用若放在不同级，也会因连续输入的实例重叠而被报告为冲突。沿一条可执行路径，固定级按源码顺序保持不递减。同级的后续调用可以使用前一个调用写出的 `RESP`。事务标注是一条独立语句。
 
-运行生成的 C++ 仿真时，设置 `VUL_PIPELINE_TASK_TRACE=1` 可记录协程启动、挂起、恢复、释放和复位取消。日志中的 `start` 是该实例首次进入 Execute 的周期，`wake` 是该事件记录的唤醒周期。RTL 的 `*.sv.dbg` 文件记录调用点、预留比例、固定级和内部寄存器。调用点级号从 1 开始，RTLzz 内部计算级从 0 开始。[基线与逐拍回归](../mission/transaction-pipeline-baseline.md)
+运行生成的 C++ 仿真时，设置 `VUL_PIPELINE_TASK_TRACE=1` 可记录协程启动、挂起、恢复、释放和复位取消。日志中的 `start` 是该实例首次进入 Execute 的周期，`wake` 是该事件记录的唤醒周期。RTL 的 `*.sv.dbg` 文件记录调用点、预留比例、固定级和内部寄存器。调用点级号从 1 开始，RTLzz 内部计算级从 0 开始。[基线与逐拍回归](../mission/transaction-pipeline-progress.md)
+
+### 相对延迟
+
+`AFTER_CYCLES(拍数, 预留比例, 请求调用)` 从当前路径上一次事务完成的拍起算。第一个事务从输入提交边沿起算。纯计算沿事务所在的执行路径继续，因此它本身不推进拍数。输入在 `N` 提交时，依次执行 `AFTER_CYCLES(1, …)` 与 `AFTER_CYCLES(3, …)` 会在 `N+1`、`N+4` 发起请求。后续调用用 `0` 可与上一事务同拍执行，计算出的级号仍须在 `1..latency`。
+
+同一个相对调用点必须能解析到唯一的级。若两个分支都在第 1 级完成事务，汇合后可继续写 `AFTER_CYCLES`。若各路径到达汇合点的拍数不同，可用 `AT_STAGE` 在共同的合法级重新对齐。生成报告记录相对拍数及解析后的固定级。
+
+流水线函数体可以在条件分支提前 `return;`。在返回前写完该路径的 `OREG`，已写出的结果会在声明的末级与 `OVALID` 一起提交。提前结束的路径不会执行后续事务，也不参与后续相对调用点的到达拍计算。
+
+### 辅助函数与有界循环
+
+可以在本模块的 `HELPER()` 中定义带事务的普通 C++ 函数，并在 `PIPELINE` 中使用其返回值。
+
+```cpp
+HELPER() {
+    uint32_t fetch_value(uint32_t input) {
+        uint32_t response = 0;
+        AT_STAGE(1, 0.2, req1(input, response));
+        return response + 10u;
+    }
+}
+
+PIPELINE(staged, 3, IREG(input_value, uint32_t), OREG(output_value, uint32_t)) {
+    const uint32_t value = fetch_value(input_value);
+    AFTER_CYCLES(2, 0.2, req2(value));
+    output_value = value;
+}
+```
+
+辅助函数可以直接调用另一个带事务的辅助函数。调用可以独立成句、作为初始化或赋值的完整右侧，或直接作为辅助函数的返回表达式。函数使用显式返回类型、具名参数和唯一函数名。带返回值的函数在每条路径末尾提供返回值。辅助函数里的 `AT_STAGE` 沿用根流水线的级号，`AFTER_CYCLES` 从调用路径实际到达该语句的拍计数。生成器先展开直接调用，再由仿真和 RTL 共用解析出的级约束。
+
+含事务的 `for` 可使用形如 `for (int i = 0; i < COUNT; ++i)` 的计数式。起点、上界和退出前最后一次递增的结果都须在索引类型的取值范围内。每次迭代的索引可用于级号表达式和 `if constexpr` 条件。跨迭代使用的局部量随同一流水线实例保存。交叠实例仍按物理端口检查同拍冲突。含事务的循环体使用顺序执行的结构化语句。
+
+### 请求握手
+
+请求声明 `handshake=1` 时，`AT_STAGE` 和 `AFTER_CYCLES` 可用第四个参数接收 `bool` 返回值。服务接受时返回 `true`，并写入 `RESP`。拒绝时返回 `false`，`RESP` 变量保留当前值，流水线沿源码继续执行。每个调用点只在解析出的级发起一次请求。
+
+```cpp
+REQUEST(fetch, handshake=1, ARG(uint32_t) address, RESP(uint32_t) data);
+
+// Inside PIPELINE
+uint32_t data = 0;
+bool accepted = false;
+AT_STAGE(1, 0.2, fetch(address, data), accepted);
+result = accepted ? data : fallback_value;
+```

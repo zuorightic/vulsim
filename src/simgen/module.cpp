@@ -35,14 +35,14 @@ vector<string> coroutineBody(const VulStaticPipeline& pipe) {
              << ") */ co_await vulstorage::PipelineRequest{__vul_start + " << request.stage - 1 << ", "
              << std::quoted(location.file + ":" + std::to_string(location.line) + ":" +
                             std::to_string(location.column))
-             << ", [&] { __vul_owner->" << request.port << "(";
+             << ", [&] { return __vul_owner->" << request.port << "(";
         for (size_t i = 0; i < request.arguments.size(); ++i) {
             if (i != 0) call << ", ";
             call << request.arguments[i];
         }
         call << "); }};";
         return call.str();
-    });
+    }, true);
 }
 
 void emitTransactionPipeline(ModuleGenContext& ctx, const VulStaticPipeline& pipe) {

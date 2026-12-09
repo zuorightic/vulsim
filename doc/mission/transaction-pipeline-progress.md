@@ -1,8 +1,12 @@
-# 事务流水线周期与回归基线
+# 事务流水线基线、实施进展与验收
 
-VULSim `8cf5845`，RTLzz `e461d2c`。两个工作区在采样前均干净，RC5 模型清单 SHA-256 为 `14a3e5f0c1a9073736078cec3129a40e04dbe55f87f74afaca4b105039105e92`。本记录对应任务第二章和计划第 3.1 节。[任务](lxy.md#基于-c20-coroutine-的跨周期硬件行为建模与仿真方案) · [实施计划](transaction-pipeline-plan.md#31-冻结用例与周期口径)
+本文记录项目从周期基线到固定时序事务流水线的实现、逐拍回归、后端实验和单线程性能结果，覆盖实施计划第 3.1～3.6 节已验收的内容。[第二章任务](lxy.md#基于-c20-coroutine-的跨周期硬件行为建模与仿真方案) · [实施计划](transaction-pipeline-plan.md#3-实施顺序与交付)
 
-## `setnext`、Execute 和 Commit
+## 周期口径与基线
+
+第 3.1 节采样使用 VULSim `8cf5845` 和 RTLzz `e461d2c`。两个工作区在采样前均干净，RC5 模型清单 SHA-256 为 `14a3e5f0c1a9073736078cec3129a40e04dbe55f87f74afaca4b105039105e92`。[基线实施计划](transaction-pipeline-plan.md#31-冻结用例与周期口径)
+
+### `setnext`、Execute 和 Commit
 
 将测试中 `push` 之后第一次 `sim_nextcycle()` 结束的边沿记作 `N`。在 `push` 写入 `IREG` 与 `IVALID` 的下一值之后、推进时钟之前，`QUERY` 仍读到上一次 Commit 的状态。输入在 `N` 提交。第 1 级位于 `N` 与 `N+1` 之间，级内结果在 `N+1` 捕获。`L=3` 的 `OREG` 和 `OVALID` 在 `N+3` 同时生效。用边沿编号也能对齐 C++ 与 Verilator 测试台各自的复位操作。[逐拍断言](../../regression/transaction_pipeline_reference/Main.utb)
 
@@ -10,7 +14,7 @@ VULSim `8cf5845`，RTLzz `e461d2c`。两个工作区在采样前均干净，RC5 
 
 手写对照用普通 `REQUEST`／`SERVICE` 和显式级寄存器。级 1 的 `req1(input, a)` 当拍写出 `a = 3 × input + 1`，请求方当拍计算并保存 `b = a + 10`。级 3 的 `req2(b)` 把 `b` 交给接收端，两处服务的计数和载荷在各自调用拍的 Commit 可见。手写对照的复位数据取 `0`，这是本夹具的复位设置。[显式级寄存器](../../regression/transaction_pipeline_reference/Manual.vul)
 
-## 固定级用例
+### 固定级用例
 
 `L=3`，`II=1`。`req1` 固定在级 1，`req2` 固定在级 3。`OVALID` 在有 `req2` 的边沿为 `1`，此时输出等于 `req2` 的参数。空拍使 `OVALID=0`，已提交数据保持；CSV 仍记录原始数据。两处请求预留都取 `0.2`。以 `T_clk=1000 ps` 计算，每处预留 `200 ps`，级 1 至级 3 的内部预算依次为 `800 ps`、`1000 ps`、`800 ps`。
 
@@ -33,7 +37,7 @@ VULSim `8cf5845`，RTLzz `e461d2c`。两个工作区在采样前均干净，RC5 
 
 边沿 9 后立即复位，检查接收端的提交记录与有效位清零。边沿 11 原本到期的 E 的 `req2` 被取消。复位后的 F 从边沿 10 独立计时。测试台输出 `TRACE` CSV，保留提交输入、两处调用的有效标记和数据、服务计数、`OVALID` 及两个输出端的数据。调用标记由提交后的服务计数变化导出，预期值从输入历史按固定偏移计算。[输入序列与比较](../../regression/transaction_pipeline_reference/Main.utb)
 
-## 联合搜索用例与反例
+### 联合搜索用例与反例
 
 联合搜索沿用上表的输入与事务发起拍。`req1` 写出 `a` 后，用两个 16 位操作数 `a` 和 `input+1` 做无符号乘法，在 32 位结果上加 `10` 得到 `b`，仍把 `b` 同时交给 `req2` 和 `OREG`。A、B、C、D、F 的参数和有效输出依次为 `418`、`1551`、`3410`、`5995`、`13343`，E 的 `req2` 仍因复位取消。保留整乘与分块候选，Nangate45 目标周期为 `1000 ps`。固定 `req1=0.2`，分别用 `req2=0.2` 和 `req2=0.4`，对应内部预算 `(800, 1000, 800) ps` 与 `(800, 1000, 600) ps`。另将两个不同端口的调用都固定在级 2，预留 `0.2` 与 `0.3`。顺序执行时该级预算为 `500 ps`，放进 `if/else` 互斥分支时为 `700 ps`。这些预算是搜索输入，候选放置与排序由后续实现实测。
 
@@ -45,7 +49,7 @@ VULSim `8cf5845`，RTLzz `e461d2c`。两个工作区在采样前均干净，RC5 
 | 预留超出周期 | 同级顺序调用不同端口，预留 `0.6` 与 `0.5` | AutoPipe 报告级号、调用点和 `100 ps` 差额 |
 | 预留耗尽必需逻辑窗口 | 同级顺序调用不同端口，预留 `0.6` 与 `0.4`，第二处使用第一处 `RESP` 加 `10` 的结果 | AutoPipe 报告 `0 ps` 内部预算和该级必须执行的计算 |
 
-## 实测结果
+### 基线实测结果
 
 | 用例 | 结果 |
 | --- | --- |
@@ -62,7 +66,9 @@ VULSim `8cf5845`，RTLzz `e461d2c`。两个工作区在采样前均干净，RC5 
 
 第 3.4 节的 RTLzz 探针把请求 `valid`、`ARG` 和 `RESP` 分别导出为组合输出和输入。未修改的放置器在两个内部寄存级下，把 `req1_valid`、`req1_arg`、`req2_valid`、`req2_arg` 及正常输出全部固定在后端级 `2`，把 `response` 固定在级 `0`。要表示第 1 级发起 `req1` 并读取其当拍响应，需要让事务端口显式约束其计算级，由普通放置与候选放置共同检查。
 
-## 固定级实现与模型验证
+## 第 3.2～3.5 节固定时序实现与验收
+
+### 固定级实现与模型验证
 
 生成器共用 `AT_STAGE(级号, 预留比例, 请求调用)` 解析结果。实验中，事务 `OREG` 和内部状态从零复位。AutoPipe 用预留覆盖核心端口之外的事务路径，包括服务对 `valid`／`ARG` 的接收和必要的 `RESP` 返回。核心内的条件、算术、跨级寄存器及相关边界继续计价。事务端口进入级内时序端点，其负载沿用现有的端点模型。外部服务的寄存器与面积归服务本身。[事务流水线源码](../../regression/transaction_pipeline_reference/Coroutine.vul) · [回归](../../regression/generator_transaction_pipeline.py)
 
@@ -72,7 +78,7 @@ VULSim `8cf5845`，RTLzz `e461d2c`。两个工作区在采样前均干净，RC5 
 
 对 `req2=0.2` 档的选中 RTL，使用 Yosys 将两个模块映射到 Nangate45 typical Liberty，再用 OpenSTA 在 `1.0 ns` 理想时钟下检查。`req1` 的采样路径上 `ARG` 到 `RESP` 为 `887.7 ps`，已经超出该处的 `200 ps` 预留。包含服务状态捕获的整条路径 slack 为 `−120.0 ps`。`req2` 路径从 `ARG` 到接收寄存器 `D` 为 `39.8 ps`，整条路径 slack 为 `−105.2 ps`。全设计最差 slack 为 `−785.3 ps`，落在第 2 级的乘法。该测量使用映射后网表和单元时延。布局布线与寄生参数验收仍属后续工作。映射脚本、时序脚本和原始报告位于 `build/transaction-pipeline-baseline/mapped-sta/`。
 
-## 事务与后端的交叉验证
+### 事务与后端的交叉验证
 
 固定 `PIPELINE` 源码、请求级、输入轨迹和预留，分别让 `req1` 返回 `3 × x + 1` 与 `x XOR 85`。两个服务分别执行 C++ 协程、原生 RTL、ASAP7 AutoPipe 和 Nangate45 AutoPipe，逐拍对照各自的参考。服务替换后的 `RESP` 和有效输出符合新函数，两个请求保持在第 1、3 级，空拍与复位轨迹一致。固定工艺后，两种服务得到相同的阶段预算、核心预测、算术放置及核心 RTL。RTL 比较忽略生成器记录源码路径的注释。ASAP7 在 `1000 ps` 下选中整乘，核心预测周期为 `993.12 ps`。同目标下 Nangate45 也选中整乘，核心预测周期为 `1280.06 ps`。[交叉回归](../../regression/generator_transaction_pipeline.py)
 
@@ -91,7 +97,7 @@ VULSim `8cf5845`，RTLzz `e461d2c`。两个工作区在采样前均干净，RC5 
 
 对乘加服务在固定级 1、3、两处预留均为 `0.2` 的同一用例，普通原生 `PIPELINE` 保留整乘，内部计算由 RTLzz 静态放置。Python `--method C` 用静态代价在整乘和 8 位分块中选中后者。用 ASAP7 模型复算这个静态选择，预测周期为 `1243.74 ps`，核心面积为 `273.70 µm²`。D 在同一结构范围内选中整乘，预测值分别为 `993.12 ps` 和 `222.24 µm²`。普通原生 RTL、嵌回 VUL 后的 C 核心和 D 选中的 RTL 均通过相同的逐拍参考。D 所选整乘的全局布线时序见上表。C 的选型结果和逐拍日志位于 `build/transaction-pipeline-stage-gaps/asap7-static-comparison/selection.json` 和 `build/transaction-pipeline-stage-gaps/asap7-static-replay.log`。
 
-## 第 3.2～3.5 节验收
+### 逐拍回归结果
 
 | 节 | 验证结果 |
 | --- | --- |
@@ -101,6 +107,37 @@ VULSim `8cf5845`，RTLzz `e461d2c`。两个工作区在采样前均干净，RC5 
 | 3.5 联合搜索 | 验证整乘、8 位乘法分块、8 位加法分段和候选放置。两种预留改变局部报价周期，串行和互斥请求分别按求和及最大值核算。VUL 和独立 Python 的同源 D 选型得到相同预测、放置和 RTL 哈希。ASAP7 与 Nangate45 的服务交换回归均通过。 |
 
 生成入口的回归命令为 `VUL_REGRESSION_CIRCT=1 python3 -Bu regression/generator_transaction_pipeline.py`。纯计算与原有事务入口复跑 `generator_pipeline.py`、`generator_rtl_baseline.py`、`generator_scheduling_connectivity.py` 与 `generator_autopipe.py`。AutoPipe 模型单元回归为 `python3 -B -m unittest discover -s tools/autopipe/tests`。
+
+## 第 3.6 节功能扩展与性能验证
+
+### 请求握手
+
+握手用例以参数奇偶控制 `req1` 的 `ready`。接受时当拍取得 `RESP`，拒绝时保留响应变量原值并在第 3 级触发失败分支的请求。测试连续输入、空拍、复位与重启，C++、原生 RTL、CIRCT 和 ASAP7 AutoPipe 的逐拍轨迹一致。这个用例复现了旧生成路径中的问题：条件结果作为流水数据在空拍保持时可能重复驱动端口。现在端口把本级请求条件、每拍推进的级有效位和复位状态一起检查。
+
+握手用例在 ASAP7 RVT TC 下用 `1000 ps` 目标和两处 `0.2` 预留。AutoPipe 预测核心周期为 `843.59 ps`。包含服务及纯计算对照的完整顶层运行 ORFS 到全局布线，以估算寄生参数得到 setup WNS `+314.62 ps`、hold WNS `+35.23 ps` 及标准单元面积 `396.49 µm²`。配方、RTL、仿真日志和物理报告位于 `build/transaction-pipeline-extensions/asap7-handshake/`。
+
+### 相对延迟与控制流
+
+相对用例依次写 `AFTER_CYCLES(1, 0.2, …)` 与 `AFTER_CYCLES(3, 0.2, …)`，从输入提交边沿得到 `N+1` 和 `N+4` 的请求。保留原绝对级用例的 `N+1`、`N+3` 对照。测试同拍到达的分支汇合、拒绝后以相对延迟 0 立即执行下一请求，以及多种到达拍、级 0 和超过延迟上限的诊断。提前返回用例在第 2 级结束奇数路径，只有偶数路径执行第 1 级相对请求，两种输出都在第 3 级提交。AutoPipe 接收解析后的固定级和用户预留。[端到端回归](../../regression/generator_transaction_pipeline.py)
+
+跨函数用例由两层辅助函数把第 1 级的 `RESP` 算成调用者使用的返回值，随后在第 3 级执行请求。另从第 1 级进入辅助函数，验证内部的绝对级 3 仍在根流水线的第 3 级执行。两次有界迭代分别在第 1、3 级执行时，四条生成路径均与原逐拍参考一致。两次迭代同在第 1 级时，C++、原生 RTL 和 CIRCT 都验证了第二次迭代可使用第一次的 `RESP`。两次迭代复用同一物理端口的反例报告跨实例冲突。两条生成入口还核对了递归、返回值缺失、跨函数固定级逆序及从 `TICK_IMPL` 调用带事务辅助函数的诊断。[用法](../userguide/3-module.md#辅助函数与有界循环)
+
+两层辅助函数用例用两处 `0.2` 预留和 `1000 ps` 目标，在 ASAP7 RVT TC 下通过 Verilator 逐拍参考并运行 ORFS 到全局布线。AutoPipe 预测核心周期为 `662.28 ps`。带服务与纯计算对照的完整顶层，按全局布线估算寄生参数得到 setup WNS `+337.99 ps`、hold WNS `+34.74 ps`，标准单元面积 `331.65 µm²`。复现用源码、配方与报告存于 `build/transaction-pipeline-control/asap7-nested/`。
+
+### 单线程性能
+
+单线程微基准对同一组 100 万条输入运行普通函数、手写流水状态和协程队列。手写状态与协程核对两个请求所在拍和输出的校验和。普通函数核对输出值。Intel Core i7-12700、GCC 13.3、`-O3` 下三次运行得到约 `0.46–0.93`、`1.46–3.25`、`21.84–22.48 ns/笔`。流水协程帧为 `192 B`，峰值同时分配 3 帧，共 `576 B`。单独创建并销毁任务约 `7.7–7.8 ns`，包含一次挂起和恢复的完整周期约 `13.3–13.8 ns`。Clang 18.1.3 测得流水帧为 `128 B`，协程队列约 `21.1 ns/笔`。这些数据覆盖同一运行时队列的微基准，整机吞吐会随服务逻辑与模块规模变化。
+
+同机的生成仿真使用基线模块和相同输入序列，每 8 拍留一个空拍。100 万拍中，两种实现各发出 875000 对请求，末笔请求和输出一致。手写状态机测得 `38.1–42.3 Mcycle/s`，生成协程测得 `22.9–27.7 Mcycle/s`。测试台和日志位于 `build/transaction-pipeline-extensions/perf-fsm-source/`、`perf-coroutine-source/`、`perf-fsm.log` 和 `perf-coroutine.log`。
+
+```bash
+g++ -std=c++20 -O3 -Ivullib regression/transaction_pipeline_perf.cpp -o build/transaction_pipeline_perf
+env -u VUL_PIPELINE_TASK_TRACE build/transaction_pipeline_perf
+```
+
+## 后续工作
+
+第二章剩余的性能规模实验、并行仿真、动态资源约束、通用跨函数执行和可变硬件状态采样见实施计划第 3.7 节。[第二章待推进工作](transaction-pipeline-plan.md#37-第二章待推进工作)
 
 ## 复现最小对照
 

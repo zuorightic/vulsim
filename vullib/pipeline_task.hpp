@@ -81,7 +81,7 @@ struct PipelineRequest {
         task.wake = cycle;
         return task.cycle < cycle;
     }
-    void await_resume() { call(); }
+    decltype(auto) await_resume() { return call(); }
 };
 
 template<class Body, class Output, size_t Latency>

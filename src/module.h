@@ -22,6 +22,7 @@
 #include <algorithm>
 #include <functional>
 #include <map>
+#include <optional>
 
 using std::pair;
 using std::map;
@@ -134,6 +135,7 @@ inline bool pipelineOutput(VulRegisterRole r) { return r == VulRegisterRole::Out
 struct VulPipelineRequestSite {
     string port;
     vector<string> arguments;
+    string acceptance_target;
     VulDebugLoc location;
     std::pair<size_t, size_t> begin;
     std::pair<size_t, size_t> callee;
@@ -143,12 +145,14 @@ struct VulPipelineRequestSite {
 struct VulTempPipelineRequest : VulPipelineRequestSite {
     string stage_expression;
     string reserve_literal;
+    bool relative = false;
 };
 
 struct VulStaticPipelineRequest : VulPipelineRequestSite {
     int stage;
     double reserve;
     vector<int64_t> branches;
+    std::optional<int> relative_cycles;
 };
 
 struct VulTempPipeline {
@@ -156,7 +160,6 @@ struct VulTempPipeline {
     VulDebugLoc declaration_loc;
     vector<string> endpoints, codelines;
     VulDebugLocs codelines_debug;
-    vector<VulTempPipelineRequest> requests;
 };
 struct VulStaticPipeline {
     string name;
@@ -165,10 +168,11 @@ struct VulStaticPipeline {
     vector<string> endpoints, codelines;
     VulDebugLocs codelines_debug;
     vector<VulStaticPipelineRequest> requests;
+    vector<std::pair<size_t, size_t>> early_returns;
 };
 
 vector<string> rewritePipelineRequests(const VulStaticPipeline& pipe,
-    const std::function<string(const VulStaticPipelineRequest&)>& replace);
+    const std::function<string(const VulStaticPipelineRequest&)>& replace, bool coroutine = false);
 string describePipelineRequest(const VulStaticPipeline& pipe, const VulStaticPipelineRequest& request);
 bool mutuallyExclusivePipelineRequests(const VulStaticPipelineRequest& first,
                                        const VulStaticPipelineRequest& second);

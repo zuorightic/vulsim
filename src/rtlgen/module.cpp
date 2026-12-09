@@ -29,6 +29,7 @@ namespace {
 void emitPipelineRequests(RTLGenContext& ctx, PipelineRTLUnit& unit,
                           const VulStaticPipeline& pipe, vector<string>& initializers) {
     std::set<string> ports;
+    std::set<int> live_stages;
     for (const auto& call : pipe.requests) {
         if (!ports.insert(call.port).second) continue;
         const auto& request = ctx.module.requests.at(call.port);
@@ -41,14 +42,20 @@ void emitPipelineRequests(RTLGenContext& ctx, PipelineRTLUnit& unit,
             return port;
         };
 
+        const string live_wire = "__vul_transaction_live_" + pipe.name + "_" + std::to_string(call.stage);
+        if (live_stages.insert(call.stage).second) {
+            ctx.rtl_decl.push_back("wire " + live_wire + ";\n");
+            const string live = add_port(live_wire, "bool", false);
+            initializers.push_back(live + " = " + unit.input_valid_name + ";\n");
+        }
         const string valid_wire = reqservVldPort(call.port);
         const string raw_valid_wire = "__vul_transaction_valid_" + call.port;
         ctx.rtl_decl.push_back("wire " + raw_valid_wire + ";\n");
-        ctx.rtl_logic.push_back("assign " + valid_wire + " = rstn && " + raw_valid_wire + ";\n");
+        ctx.rtl_logic.push_back("assign " + valid_wire + " = rstn && " + live_wire +
+                                " && " + raw_valid_wire + ";\n");
         const string valid = add_port(raw_valid_wire, "bool", false);
         initializers.push_back(valid + " = false;\n");
-        const string live = unit.input_valid_name.empty() ? "true" : unit.input_valid_name;
-        vector<string> body{valid + " = " + live + ";\n"};
+        vector<string> body{valid + " = true;\n"};
         for (const auto& argument : request.args) {
             const auto arg = procArg(argument, ctx.local_bundlelib);
             const string port = add_port(reqservArgPort(call.port, arg.name),
@@ -61,6 +68,8 @@ void emitPipelineRequests(RTLGenContext& ctx, PipelineRTLUnit& unit,
                                " = " + packFlatFieldExpr(field, value) + ";\n");
             }
         }
+        const string ready = request.has_handshake ? add_port(reqservRdyPort(call.port), "bool", true) : "";
+        if (request.has_handshake && !request.rets.empty()) body.push_back("if (" + ready + ") {\n");
         for (const auto& response : request.rets) {
             const auto ret = procArg(response, ctx.local_bundlelib);
             const string port = add_port(reqservArgPort(call.port, ret.name),
@@ -70,7 +79,10 @@ void emitPipelineRequests(RTLGenContext& ctx, PipelineRTLUnit& unit,
                 body.push_back(value + " = " + typedExtractExpr(field, port) + ";\n");
             }
         }
-        unit.source.push_back("void __vul_request_" + call.port + "(" + request.signatureArgOnly() + ") {\n");
+        if (request.has_handshake && !request.rets.empty()) body.push_back("}\n");
+        if (request.has_handshake) body.push_back("return " + ready + ";\n");
+        unit.source.push_back(request.returnType() + " __vul_request_" + call.port +
+                              "(" + request.signatureArgOnly() + ") {\n");
         unit.source.insert(unit.source.end(), body.begin(), body.end());
         unit.source.push_back("}\n");
     }

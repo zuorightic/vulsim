@@ -159,7 +159,9 @@ LogicRTLResult appendLogicRTL(
             const auto& location = call.location;
             std::ostringstream report;
             report << "transaction call=" << call.port << " stage=" << call.stage
-                   << " reserve=" << call.reserve << " at " << location.file << ':'
+                   << " reserve=" << call.reserve;
+            if (call.relative_cycles) report << " relative_cycles=" << *call.relative_cycles;
+            report << " at " << location.file << ':'
                    << location.line << ':' << location.column << '\n';
             pipeline_debug.push_back(report.str());
         }

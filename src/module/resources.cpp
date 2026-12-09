@@ -69,7 +69,7 @@ void staticalizeResources(InstantiationContext &ctx) {
         instance.registers.push_back(std::move(static_reg));
     }
 
-    for (const auto &pipe : temp.pipelines) {
+    for (const auto &pipe : expandPipelineControl(ctx)) {
         VulStaticPipeline result;
         result.name = pipe.name;
         result.declaration_loc = pipe.declaration_loc;
@@ -80,29 +80,37 @@ void staticalizeResources(InstantiationContext &ctx) {
         result.endpoints = pipe.endpoints;
         result.codelines = pipe.codelines;
         result.codelines_debug = pipe.codelines_debug;
-        for (const auto& request : pipe.requests) {
+        for (const auto& request : parsePipelineRequests(pipe.codelines, pipe.codelines_debug)) {
             VulErrorContextGuard request_location{request.location.file + ":" +
                 std::to_string(request.location.line) + ":" + std::to_string(request.location.column)};
             const auto stage = calculateConstexprValue(request.stage_expression, local_config_lib);
-            if (stage < 1 || stage > latency)
+            if (request.relative && (stage < 0 || stage > latency))
+                throw VulException("AFTER_CYCLES for '" + request.port + "' must be between 0 and " +
+                                   std::to_string(latency));
+            if (!request.relative && (stage < 1 || stage > latency))
                 throw VulException("AT_STAGE for '" + request.port + "' must be between 1 and " +
                                    std::to_string(latency));
+            const string annotation = request.relative ? "AFTER_CYCLES" : "AT_STAGE";
             double reserve = 0;
             const auto& literal = request.reserve_literal;
             const char* end = literal.data() + literal.size();
             const auto parsed = std::from_chars(literal.data(), end, reserve);
             if (parsed.ec != std::errc{} || parsed.ptr != end || !std::isfinite(reserve) ||
                 reserve < 0 || reserve > 1)
-                throw VulException("AT_STAGE reserve ratio must be a number between 0 and 1: " + literal);
+                throw VulException(annotation + " reserve ratio must be a number between 0 and 1: " + literal);
             const auto port = instance.requests.find(request.port);
             if (port == instance.requests.end())
-                throw VulException("AT_STAGE does not name a declared REQUEST: " + request.port);
+                throw VulException(annotation + " does not name a declared REQUEST: " + request.port);
             const auto& signature = port->second;
-            if (signature.has_handshake || signature.is_arrayed)
-                throw VulException("AT_STAGE requires a scalar REQUEST without handshake: " + request.port);
+            if (signature.is_arrayed)
+                throw VulException(annotation + " requires a scalar REQUEST: " + request.port);
+            if (!request.acceptance_target.empty() && !signature.has_handshake)
+                throw VulException(annotation + " acceptance target requires a REQUEST with handshake=1: " + request.port);
             if (request.arguments.size() != signature.param_order.size())
                 throw VulException("Wrong number of arguments to REQUEST '" + request.port + "'");
-            result.requests.push_back({request, static_cast<int>(stage), reserve});
+            const int cycles = static_cast<int>(stage);
+            result.requests.push_back({request, request.relative ? 0 : cycles, reserve, {},
+                                       request.relative ? std::optional(cycles) : std::nullopt});
         }
         instance.pipelines.push_back(std::move(result));
     }

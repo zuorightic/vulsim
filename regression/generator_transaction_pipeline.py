@@ -102,7 +102,7 @@ with tempfile.TemporaryDirectory(prefix='vul-transaction-pipeline-') as tmp:
         'AT_STAGE(3, 0.2, AT_STAGE(3, 0.2, req2(b)));': 'annotation cannot be nested',
         'AT_STAGE(1, 0.2, req1(input_value, a));': 'Repeated call',
         'AT_STAGE(3, 0.2, req1(input_value, a));': 'Repeated call',
-        'for (int i = 0; i < 2; ++i) { AT_STAGE(3, 0.2, req2(b)); }':
+        'for (int i = 0; i < 2; i += 1) { AT_STAGE(3, 0.2, req2(b)); }':
             "Fixed-stage REQUEST is unsupported inside 'for'",
     }
     for call, error in invalid.items():
@@ -347,3 +347,231 @@ with tempfile.TemporaryDirectory(prefix='vul-transaction-pipeline-') as tmp:
         coroutine.write_text(serial.replace('2, 0.2,', '2, 0.6,').replace('2, 0.3,', f'2, {ratio},'))
         generate('vulrtlgen', case, base / f'budget-error-{ratio}', error, plain_auto)
     print('PASS AutoPipe: serial sum, exclusive path maximum and two budget diagnostics', flush=True)
+
+    # Rejecting req1 leaves its response variable intact and enables req2 three cycles after launch.
+    handshaken = annotated.replace('REQUEST(req1,', 'REQUEST(req1, handshake=1,').replace(
+        'uint32_t a = 0;', 'uint32_t a = input_value + 40u;\n    bool accepted = false;').replace(
+        first, 'AT_STAGE(1, 0.2, req1(input_value, a), accepted);').replace(
+        'uint32_t b = a + 10u;', 'uint32_t b = a + (accepted ? 10u : 20u);').replace(
+        SECOND_REQUEST, 'if (!accepted) ' + SECOND_REQUEST)
+    coroutine.write_text(handshaken)
+    top.write_text(top_source.replace('SERVICE(respond,', 'SERVICE(respond, ready=(value & 1u) != 0u,')
+                  .replace('output = a + 10u;', 'output = (input & 1u) ? a + 10u : input + 60u;'))
+    main.write_text(original_main.replace('if (req1.valid) {', 'if (req1.valid && (req1.value & 1u)) {')
+                    .replace('''            ++expected.req2_count;
+            expected.req2_arg = 3u * req2.value + 11u;
+            expected.plain.value = expected.req2_arg;
+            expected.manual.value = expected.req2_arg;''',
+                             '''            const bool accepted = (req2.value & 1u) != 0u;
+            const uint32_t result = accepted ? 3u * req2.value + 11u : req2.value + 60u;
+            if (!accepted) {
+                ++expected.req2_count;
+                expected.req2_arg = result;
+            }
+            expected.plain.value = result;
+            expected.manual.value = result;'''))
+    handshake_trace = None
+    handshake_auto = ['--auto-pipeline', '--target-backend', 'asap7', '--target-period-ps', '1000',
+                      '--mul-block-widths', '0', '--add-limb-widths', '0']
+    for name, tool, flags in [*BACKENDS, ('auto', 'vulrtlgen', handshake_auto)]:
+        output = base / f'handshake-{name}'
+        generate(tool, case, output, flags=flags)
+        log = run([output / 'run.sh'])
+        assert 'TRANSACTION REFERENCE PASS' in log
+        if handshake_trace is None:
+            handshake_trace = trace(log)
+        assert trace(log) == handshake_trace
+        if name == 'auto':
+            report = transaction_report(output)
+            assert report['fixed_port_stages']['__vul_transaction_req1__rdy__'] == 0
+            assert [stage['internal_budget_ps'] for stage in report['prediction']['stages']] == [800, 1000, 800]
+    print('PASS handshake: same-cycle ready and response, rejection branch and fixed latency', flush=True)
+
+    # A zero relative delay uses the same beat, including when the first request is rejected.
+    coroutine.write_text(handshaken.replace('PIPELINE(staged, 3,', 'PIPELINE(staged, 1,').replace(
+        SECOND_REQUEST, 'AFTER_CYCLES(0, 0.2, req2(b));'))
+    top.write_text(top.read_text().replace('PIPELINE(plain, 3,', 'PIPELINE(plain, 1,'))
+    main.write_text(main.read_text().replace('at_offset(3)', 'at_offset(1)').replace(
+        'got.plain.value != expected.plain.value ||',
+        "((got.plain.valid || phase[0] == 'r') && got.plain.value != expected.plain.value) ||"))
+    for name, tool, flags in BACKENDS:
+        output = base / f'handshake-same-cycle-{name}'
+        generate(tool, case, output, flags=flags)
+        assert 'TRANSACTION REFERENCE PASS' in run([output / 'run.sh'])
+    print('PASS handshake rejection and zero relative delay trigger the next request in the same cycle', flush=True)
+
+    coroutine.write_text(annotated.replace(first, 'AT_STAGE(1, 0.2, req1(input_value, a), a);'))
+    top.write_text(top_source)
+    for tool in ('vulsimgen', 'vulrtlgen'):
+        generate(tool, case, base / 'invalid', 'acceptance target requires a REQUEST with handshake=1')
+
+    absolute_first = 'AT_STAGE(1, 0.2, req1(input_value, a));'
+    relative_first = 'AFTER_CYCLES(1, 0.2, req1(input_value, a));'
+    relative_second = 'AFTER_CYCLES(3, 0.2, req2(b));'
+    relative = annotated.replace('PIPELINE(staged, 3,', 'PIPELINE(staged, 4,').replace(
+        first, relative_first).replace(SECOND_REQUEST, relative_second)
+    top.write_text(top_source.replace('PIPELINE(plain, 3,', 'PIPELINE(plain, 4,'))
+    main.write_text(original_main.replace('at_offset(3)', 'at_offset(4)').replace(
+        'const Input restart[] = {{66, true}, {}, {}, {}};',
+        'const Input restart[] = {{66, true}, {}, {}, {}, {}};'))
+    relative_trace = None
+    for name, tool, flags in [*BACKENDS, ('auto', 'vulrtlgen', handshake_auto)]:
+        coroutine.write_text(relative)
+        output = base / f'relative-{name}'
+        generate(tool, case, output, flags=flags)
+        log = run([output / 'run.sh'])
+        assert 'TRANSACTION REFERENCE PASS' in log
+        if relative_trace is None:
+            relative_trace = trace(log)
+        assert trace(log) == relative_trace
+        if name == 'auto':
+            report = transaction_report(output)
+            assert [(call['stage'], call['relative_cycles']) for call in report['transactions']] == [(1, 1), (4, 3)]
+            assert [stage['internal_budget_ps'] for stage in report['prediction']['stages']] == [800, 1000, 1000, 800]
+
+    # Both arms reach stage 1 before the relative request after their join.
+    coroutine.write_text(relative.replace(relative_first,
+        'if ((input_value & 1u) != 0u) ' + relative_first + '\n    else ' + absolute_first))
+    for name, tool, flags in BACKENDS:
+        output = base / f'relative-join-{name}'
+        generate(tool, case, output, flags=flags)
+        assert trace(run([output / 'run.sh'])) == relative_trace
+
+    invalid_relative = [
+        (relative.replace(relative_first, 'if (input_value != 22u) ' + absolute_first),
+         'AFTER_CYCLES has a path-dependent arrival cycle'),
+        (relative.replace('AFTER_CYCLES(3,', 'AFTER_CYCLES(4,'), 'AFTER_CYCLES resolves to stage 5'),
+        (relative.replace('AFTER_CYCLES(1,', 'AFTER_CYCLES(0,'), 'AFTER_CYCLES resolves to stage 0'),
+    ]
+    for source, diagnostic in invalid_relative:
+        coroutine.write_text(source)
+        for tool in ('vulsimgen', 'vulrtlgen'):
+            generate(tool, case, base / 'invalid', diagnostic)
+    print('PASS relative delay: N+1/N+4, fixed and relative branch joins, and shared diagnostics', flush=True)
+
+    # An early return ends the odd path at stage 2. Only the even path reaches the relative call.
+    coroutine.write_text(annotated.replace(first + '\n    uint32_t b = a + 10u;\n    ' + SECOND_REQUEST,
+        '''if ((input_value & 1u) != 0u) {
+        AT_STAGE(2, 0.2, req1(input_value, a));
+        output_value = a + 10u;
+        return;
+    }
+    uint32_t b = input_value + 20u;
+    AFTER_CYCLES(1, 0.2, req2(b));'''))
+    top.write_text(top_source.replace('output = a + 10u;', 'output = (input & 1u) ? a + 10u : input + 20u;'))
+    main.write_text(original_main.replace('const Input req1 = at_offset(1);', 'const Input req1 = at_offset(2);')
+                    .replace('if (req1.valid) {', 'if (req1.valid && (req1.value & 1u)) {')
+                    .replace('const Input req2 = at_offset(3);',
+                             'const Input req2 = at_offset(1);\n        const Input out = at_offset(3);')
+                    .replace('expected.plain.valid = req2.valid;', 'expected.plain.valid = out.valid;')
+                    .replace('expected.manual.valid = req2.valid;', 'expected.manual.valid = out.valid;')
+                    .replace('''        if (req2.valid) {
+            ++expected.req2_count;
+            expected.req2_arg = 3u * req2.value + 11u;
+            expected.plain.value = expected.req2_arg;
+            expected.manual.value = expected.req2_arg;
+        }''', '''        if (req2.valid && !(req2.value & 1u)) {
+            ++expected.req2_count;
+            expected.req2_arg = req2.value + 20u;
+        }
+        if (out.valid) {
+            const uint32_t value = (out.value & 1u) ? 3u * out.value + 11u : out.value + 20u;
+            expected.plain.value = value;
+            expected.manual.value = value;
+        }'''))
+    for name, tool, flags in [*BACKENDS, ('auto', 'vulrtlgen', handshake_auto)]:
+        output = base / f'early-return-{name}'
+        generate(tool, case, output, flags=flags)
+        assert 'TRANSACTION REFERENCE PASS' in run([output / 'run.sh'])
+    print('PASS early return ends one path while output is published at the declared latency', flush=True)
+
+    top.write_text(top_source)
+    main.write_text(original_main)
+    helper_body = '''
+HELPER() {
+    uint32_t fetch_value(uint32_t value) {
+        uint32_t response = 0;
+        AT_STAGE(1, 0.2, req1(value, response));
+        return response + 10u;
+    }
+    uint32_t compute_value(uint32_t value) {
+        return fetch_value(value);
+    }
+}
+'''
+    nested = helper_body + annotated.replace(
+        'uint32_t a = 0;\n    ' + first + '\n    uint32_t b = a + 10u;',
+        'const uint32_t b = compute_value(input_value);').replace(
+        SECOND_REQUEST, 'AFTER_CYCLES(2, 0.2, req2(b));')
+    absolute = '''
+HELPER() {
+    uint32_t send_value(uint32_t value) {
+        AT_STAGE(3, 0.2, req2(value));
+        return value;
+    }
+}
+''' + annotated.replace(SECOND_REQUEST + '\n    output_value = b;', 'output_value = send_value(b);')
+    loop = 'CONFIG(ITERATIONS, 2);\n' + annotated.replace(first + '\n    uint32_t b = a + 10u;\n    ' + SECOND_REQUEST,
+        '''uint32_t b = 0;
+    for (int i = 0; i < ITERATIONS; ++i) {
+        if constexpr (i == 0) {
+            AT_STAGE(1 + 2 * i, 0.2, req1(input_value, a));
+            b = a + 10u;
+        } else {
+            AT_STAGE(1 + 2 * i, 0.2, req2(b));
+        }
+    }''')
+    relative_helper = absolute.replace('AT_STAGE(3, 0.2, req2(value));', 'AFTER_CYCLES(2, 0.2, req2(value));')
+    for scenario, source in [('nested-helper', nested), ('absolute-helper', absolute),
+                             ('relative-helper', relative_helper), ('counted-loop', loop)]:
+        coroutine.write_text(source)
+        for name, tool, flags in [*BACKENDS, ('auto', 'vulrtlgen', handshake_auto)]:
+            output = base / f'{scenario}-{name}'
+            generate(tool, case, output, flags=flags)
+            assert trace(run([output / 'run.sh'])) == trace(reference_log)
+            if name == 'auto':
+                calls = transaction_report(output)['transactions']
+                assert [(call['port'], call['stage']) for call in calls] == [('req1', 1), ('req2', 3)]
+                assert all('Coroutine.vul:' in call['location'] for call in calls)
+        print(f'PASS {scenario}: matches original cycle trace on all generation paths', flush=True)
+
+    same_cycle_loop = loop.replace('PIPELINE(staged, 3,', 'PIPELINE(staged, 1,').replace(
+        '1 + 2 * i,', '1,')
+    coroutine.write_text(same_cycle_loop)
+    top.write_text(top_source.replace('PIPELINE(plain, 3,', 'PIPELINE(plain, 1,'))
+    main.write_text(original_main.replace('at_offset(3)', 'at_offset(1)').replace(
+        'got.plain.value != expected.plain.value ||',
+        "((got.plain.valid || phase[0] == 'r') && got.plain.value != expected.plain.value) ||"))
+    for name, tool, flags in BACKENDS:
+        output = base / f'counted-loop-same-cycle-{name}'
+        generate(tool, case, output, flags=flags)
+        assert 'TRANSACTION REFERENCE PASS' in run([output / 'run.sh'])
+    print('PASS counted loop preserves the same-cycle response dependency between iterations', flush=True)
+
+    top.write_text(top_source)
+    main.write_text(original_main)
+    coroutine.write_text(annotated.replace(
+        SECOND_REQUEST, 'for (int i = 0; i < 2; ++i) { AT_STAGE(2 + i, 0.2, req2(b)); }'))
+    for tool in ('vulsimgen', 'vulrtlgen'):
+        diagnostic = generate(tool, case, base / 'invalid', 'Repeated call')
+        assert "REQUEST 'req2' stage 2" in diagnostic and "REQUEST 'req2' stage 3" in diagnostic
+    print('PASS counted loop diagnoses a port conflict across overlapping pipeline instances', flush=True)
+
+    invalid_control = [
+        (nested.replace('return response + 10u;', 'return compute_value(response);'),
+         "Recursive timed HELPER call to 'compute_value'"),
+        (nested.replace('return response + 10u;', 'response += 10u;'),
+         "Timed HELPER 'fetch_value' must return a value on every path"),
+        (absolute.replace('AT_STAGE(3, 0.2, req2(value));', 'AT_STAGE(1, 0.2, req2(value));')
+                 .replace(first, 'AT_STAGE(2, 0.2, req1(input_value, a));'),
+         'Fixed-stage request order moves backwards'),
+        (nested + '\nTICK_IMPL() { compute_value(0); }\n',
+         'Timed HELPER may only be called from PIPELINE or another timed HELPER'),
+        (loop.replace('int i = 0; i < ITERATIONS;', 'unsigned i = 0; i < -1;'),
+         'Timed for loop bounds and its final increment must fit the index type'),
+    ]
+    for source, error in invalid_control:
+        coroutine.write_text(source)
+        for tool in ('vulsimgen', 'vulrtlgen'):
+            generate(tool, case, base / 'invalid', error)
+    print('PASS shared diagnostics for invalid cross-function control flow', flush=True)

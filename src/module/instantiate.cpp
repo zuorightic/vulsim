@@ -68,11 +68,10 @@ void instantiateModule(
     ctx.local_config_library = mergeStaticBundleLibs(global_bundles, instance.local_bundles);
 
     vulmodule::detail::staticalizeTransactions(ctx);
+    instance.helper_codes = temp.helper_codes;
+    instance.helper_codes_debug = temp.helper_codes_debug;
     vulmodule::detail::staticalizeResources(ctx);
     vulmodule::detail::staticalizeChildren(ctx);
     vulmodule::detail::staticalizeTicks(ctx);
     vulmodule::detail::staticalizeConnections(ctx);
-    // helper codes
-    instance.helper_codes = temp.helper_codes;
-    instance.helper_codes_debug = temp.helper_codes_debug;
 }

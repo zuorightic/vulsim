@@ -16,6 +16,7 @@
 #include "cppparse.hpp"
 #include <cctype>
 #include <regex>
+#include <set>
 
 void detectRequestCallInLogicBlocks(VulStaticModuleInstance &module_instance) {
     vector<std::pair<string, LogicBlockCall>> valid_function_names;
@@ -54,9 +55,15 @@ void detectRequestCallInLogicBlocks(VulStaticModuleInstance &module_instance) {
                 [&](const auto& entry) {
                     return !vulmodule::detail::transactionCallIndices(source, entry.first, true).empty();
                 })) continue;
-        const auto text = vulmodule::detail::activeConstexprCode(
+        auto text = vulmodule::detail::activeConstexprCode(
             source, module_instance.connection_config);
+        const size_t annotated_sites = pipe.requests.size();
         vulmodule::detail::classifyPipelineRequests(pipe, source, text, line_starts);
+        if (pipe.requests.size() < annotated_sites) {
+            line_starts.clear();
+            text = vulmodule::detail::activeConstexprCode(
+                vulmodule::detail::pipelineRequestCode(pipe, line_starts), module_instance.connection_config);
+        }
         for (const auto& entry : valid_function_names) {
             const auto& name = entry.first;
             for (const auto& [offset, index] : vulmodule::detail::transactionCallIndices(text, name, true)) {
@@ -95,7 +102,6 @@ string joinCode(const vector<string> &lines) {
     }
     return out;
 }
-namespace {
 size_t balancedEnd(const string &text, size_t start, char open, char close) {
     int depth = 0;
     bool quoted = false; char quote = 0;
@@ -107,7 +113,6 @@ size_t balancedEnd(const string &text, size_t start, char open, char close) {
     }
     throw VulException("Unbalanced constexpr conditional in transaction analysis");
 }
-} // namespace
 
 vector<std::pair<size_t, string>> transactionCallIndices(string text, const string &name, bool unqualified_only) {
     text = cppparse::maskCppLiterals(std::move(text));
@@ -142,7 +147,6 @@ vector<std::pair<size_t, string>> transactionCallIndices(string text, const stri
     return out;
 }
 
-namespace {
 bool keywordAt(const string &text, size_t position, const string &keyword) {
     return text.compare(position, keyword.size(), keyword) == 0 &&
         (position + keyword.size() == text.size() || !isIdentChar(text[position + keyword.size()]));
@@ -159,10 +163,13 @@ size_t statementEnd(const string &text, size_t position) {
         if (next != string::npos && keywordAt(text, next, "else")) end = statementEnd(text, next + 4);
         return end;
     }
-    if (keywordAt(text, position, "for") || keywordAt(text, position, "while")) {
+    if (keywordAt(text, position, "for") || keywordAt(text, position, "while") ||
+        keywordAt(text, position, "switch")) {
         const size_t open = text.find('(', position);
         return statementEnd(text, balancedEnd(text, open, '(', ')') + 1);
     }
+    if (keywordAt(text, position, "do"))
+        return statementEnd(text, statementEnd(text, position + 2));
     for (size_t i = position; i < text.size(); ++i) {
         if (text[i] == '(') i = balancedEnd(text, i, '(', ')');
         else if (text[i] == '{') i = balancedEnd(text, i, '{', '}');
@@ -170,6 +177,116 @@ size_t statementEnd(const string &text, size_t position) {
         else if (text[i] == ';') return i + 1;
     }
     throw VulException("Unterminated constexpr statement");
+}
+
+namespace {
+struct ConditionalRange {
+    size_t begin, then_end, end;
+};
+
+void findPipelineReturns(const string& text, size_t position, size_t limit,
+                         vector<size_t>& returns, vector<size_t>& timing_exits, bool track_exit = true) {
+    while (position < limit) {
+        position = text.find_first_not_of(" \t\r\n", position);
+        if (position >= limit) break;
+        const size_t end = statementEnd(text, position);
+        if (text[position] == '{') {
+            findPipelineReturns(text, position + 1, end - 1, returns, timing_exits, track_exit);
+        } else if (keywordAt(text, position, "if")) {
+            const size_t open = text.find('(', position + 2);
+            const size_t body = balancedEnd(text, open, '(', ')') + 1;
+            const size_t then_end = statementEnd(text, body);
+            findPipelineReturns(text, body, then_end, returns, timing_exits, track_exit);
+            if (then_end < end) {
+                const size_t other = text.find_first_not_of(" \t\r\n", then_end) + 4;
+                findPipelineReturns(text, other, end, returns, timing_exits, track_exit);
+            }
+        } else if (keywordAt(text, position, "for") || keywordAt(text, position, "while") ||
+                   keywordAt(text, position, "switch")) {
+            const size_t open = text.find('(', position);
+            const size_t body = balancedEnd(text, open, '(', ')') + 1;
+            findPipelineReturns(text, body, end, returns, timing_exits, false);
+        } else if (keywordAt(text, position, "do")) {
+            const size_t body = position + 2;
+            findPipelineReturns(text, body, statementEnd(text, body), returns, timing_exits, false);
+        } else if (keywordAt(text, position, "return")) {
+            returns.push_back(position);
+            if (track_exit) timing_exits.push_back(position);
+        }
+        position = end;
+    }
+}
+
+void discardPipelineRequest(VulStaticPipeline& pipe, const VulStaticPipelineRequest& request) {
+    for (size_t line = request.begin.first; line <= request.end.first; ++line) {
+        auto& code = pipe.codelines.at(line);
+        const size_t begin = line == request.begin.first ? request.begin.second : 0;
+        const size_t end = line == request.end.first ? request.end.second : code.size();
+        std::fill(code.begin() + begin, code.begin() + end, ' ');
+    }
+}
+
+void resolvePipelineStages(VulStaticPipeline& pipe, const vector<size_t>& positions,
+                           const vector<ConditionalRange>& conditions, const vector<size_t>& exits) {
+    using Arrival = std::set<const VulStaticPipelineRequest*>;
+    size_t next_request = 0;
+    size_t next_condition = 0;
+    size_t next_exit = 0;
+    auto resolve = [&](auto&& visit, size_t limit, Arrival arrival) -> Arrival {
+        while (true) {
+            const auto request_pos = next_request < positions.size() ? positions[next_request] : string::npos;
+            const auto exit_pos = next_exit < exits.size() ? exits[next_exit] : string::npos;
+            const auto condition_pos = next_condition < conditions.size() ?
+                conditions[next_condition].begin : string::npos;
+            const auto position = std::min({request_pos, exit_pos, condition_pos});
+            if (position >= limit) break;
+            if (position == condition_pos) {
+                const auto branch = conditions[next_condition++];
+                auto then_arrival = visit(visit, branch.then_end, arrival);
+                auto else_arrival = visit(visit, branch.end, std::move(arrival));
+                then_arrival.merge(else_arrival);
+                arrival = std::move(then_arrival);
+                continue;
+            }
+            if (position == exit_pos) {
+                ++next_exit;
+                arrival.clear();
+                continue;
+            }
+            auto& call = pipe.requests[next_request++];
+            if (arrival.empty()) {
+                call.stage = 0;
+                continue;
+            }
+            auto stage = [](const auto* previous) { return previous ? previous->stage : 0; };
+            if (call.relative_cycles) {
+                const int first = stage(*arrival.begin());
+                if (std::any_of(arrival.begin(), arrival.end(), [&](auto* previous) { return stage(previous) != first; }))
+                    throw VulException("AFTER_CYCLES has a path-dependent arrival cycle at " + call.location.file +
+                                       ":" + std::to_string(call.location.line) + " for REQUEST '" + call.port + "'");
+                const auto target = int64_t{first} + *call.relative_cycles;
+                if (target < 1 || target > pipe.latency)
+                    throw VulException("AFTER_CYCLES resolves to stage " + std::to_string(target) +
+                                       " outside PIPELINE latency 1.." + std::to_string(pipe.latency) + " at " +
+                                       call.location.file + ":" + std::to_string(call.location.line));
+                call.stage = static_cast<int>(target);
+            }
+            for (const auto* previous : arrival) {
+                if (stage(previous) <= call.stage) continue;
+                throw VulException("Fixed-stage request order moves backwards from " +
+                                   describePipelineRequest(pipe, *previous) + " to " +
+                                   describePipelineRequest(pipe, call));
+            }
+            arrival = {&call};
+        }
+        return arrival;
+    };
+    resolve(resolve, string::npos, {nullptr});
+    std::erase_if(pipe.requests, [&](const auto& request) {
+        if (request.stage != 0) return false;
+        discardPipelineRequest(pipe, request);
+        return true;
+    });
 }
 } // namespace
 
@@ -179,12 +296,7 @@ void classifyPipelineRequests(VulStaticPipeline& pipe, const string& source, con
     std::erase_if(pipe.requests, [&](const auto& request) {
         const auto position = line_starts.at(request.callee.first) + request.callee.second;
         if (text.compare(position, request.port.size(), request.port) == 0) return false;
-        for (size_t line = request.begin.first; line <= request.end.first; ++line) {
-            auto& code = pipe.codelines.at(line);
-            const size_t begin = line == request.begin.first ? request.begin.second : 0;
-            const size_t end = line == request.end.first ? request.end.second : code.size();
-            std::fill(code.begin() + begin, code.begin() + end, ' ');
-        }
+        discardPipelineRequest(pipe, request);
         return true;
     });
     if (pipe.requests.empty()) return;
@@ -213,8 +325,32 @@ void classifyPipelineRequests(VulStaticPipeline& pipe, const string& source, con
                                describePipelineRequest(pipe, pipe.requests[index]));
         }
     }
-    const std::regex repeated_control(R"(\b(for|while|do|goto|switch)\b)");
-    if (!std::regex_search(searchable, repeated_control)) {
+    const bool relative = std::any_of(pipe.requests.begin(), pipe.requests.end(),
+        [](const auto& request) { return request.relative_cycles.has_value(); });
+    vector<size_t> exits;
+    if (std::regex_search(searchable, std::regex(R"(\breturn\b)"))) {
+        vector<size_t> returns;
+        findPipelineReturns(searchable, 0, searchable.size(), returns, exits);
+        for (auto position : returns) {
+            const auto line = std::upper_bound(line_starts.begin(), line_starts.end(), position) - line_starts.begin() - 1;
+            const size_t end = searchable.find_first_not_of(" \t\r\n", position + 6);
+            if (end == string::npos || searchable[end] != ';') {
+                const auto& location = pipe.codelines_debug.at(line);
+                throw VulException("PIPELINE expects a void return at " + location.file + ":" +
+                                   std::to_string(location.line));
+            }
+            pipe.early_returns.emplace_back(line, position - line_starts[line]);
+        }
+        std::erase_if(exits, [&](auto position) { return reachable.compare(position, 6, "return") != 0; });
+    }
+    const bool trace_control = relative || !exits.empty();
+    vector<ConditionalRange> conditions;
+    const std::regex jump(R"(\bgoto\b)");
+    const bool has_jump = std::regex_search(reachable, jump);
+    if (trace_control && has_jump)
+        throw VulException("Relative requests and early returns require structured control flow in PIPELINE '" +
+                           pipe.name + "'");
+    if (!has_jump) {
         const std::regex conditional(R"(\bif\s*(?:constexpr\s*)?\()");
         for (std::sregex_iterator it(searchable.begin(), searchable.end(), conditional), end; it != end; ++it) {
             const auto start = static_cast<size_t>(it->position());
@@ -222,19 +358,30 @@ void classifyPipelineRequests(VulStaticPipeline& pipe, const string& source, con
             const auto then_start = balancedEnd(searchable, open, '(', ')') + 1;
             const auto then_end = statementEnd(searchable, then_start);
             const auto next = searchable.find_first_not_of(" \t\r\n", then_end);
-            if (next == string::npos || !keywordAt(searchable, next, "else")) continue;
-            const auto else_end = statementEnd(searchable, next + 4);
+            const bool has_else = next != string::npos && keywordAt(searchable, next, "else");
+            const auto else_start = has_else ? next + 4 : then_end;
+            const auto else_end = has_else ? statementEnd(searchable, else_start) : then_end;
+            const auto inside = [&](auto position) { return position >= then_start && position < else_end; };
+            if (trace_control && reachable.compare(start, 2, "if") == 0 &&
+                (std::any_of(positions.begin(), positions.end(), inside) ||
+                 std::any_of(exits.begin(), exits.end(), inside)))
+                conditions.push_back({start, then_end, else_end});
+            if (!has_else) continue;
             const auto branch = static_cast<int64_t>(start + 1);
             for (size_t index = 0; index < positions.size(); ++index) {
                 const auto position = positions[index];
                 if (position >= then_start && position < then_end)
                     pipe.requests[index].branches.push_back(branch);
-                else if (position >= next + 4 && position < else_end)
+                else if (position >= else_start && position < else_end)
                     pipe.requests[index].branches.push_back(-branch);
             }
         }
     }
 
+    if (trace_control) {
+        resolvePipelineStages(pipe, positions, conditions, exits);
+        return;
+    }
     for (size_t j = 1; j < pipe.requests.size(); ++j) {
         const auto& next = pipe.requests[j];
         for (size_t i = 0; i < j; ++i) {
