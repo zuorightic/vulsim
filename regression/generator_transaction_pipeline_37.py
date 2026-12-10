@@ -17,9 +17,14 @@ PIPELINE(sample, 3, IREG(input_value, uint32_t), IVALID(input_valid),
          OREG(output_value, uint32_t), OVALID(output_valid)) {
     uint32_t early = 0;
     uint32_t late = 0;
+    uint32_t confirmed = 0;
     SAMPLE_AT(1, status, early);
+    if ((input_value & 1u) != 0u) {
+        SAMPLE_AT(3, status, late);
+    }
     SAMPLE_AT(3, status, late);
-    output_value = input_value * 5u + early * 7u + late;
+    SAMPLE_AT(3, status, confirmed);
+    output_value = input_value * 5u + early * 7u + (late | confirmed);
 }
 
 SERVICE(push, ARG(uint32_t) value, ARG(bool) valid) {
@@ -313,6 +318,13 @@ def trace(log):
     return [line for line in log.splitlines() if line.startswith("TRACE ")]
 
 
+def pooled_simulation(output):
+    executable = output / "Main-pooled"
+    run(["g++", "-std=c++20", "-O2", "-pthread", "-DVUL_PIPELINE_FRAME_POOL", "-I", output,
+         output / "main.cpp", "-o", executable])
+    return executable
+
+
 with tempfile.TemporaryDirectory(prefix="vul-pipeline-flow-") as tmp:
     base = Path(tmp)
     case = base / "case"
@@ -333,6 +345,8 @@ with tempfile.TemporaryDirectory(prefix="vul-pipeline-flow-") as tmp:
     assert "FLOW PASS" in run([output / "run.sh"])
     verbose = run([output / "Main"], env={**os.environ, "VUL_PIPELINE_TASK_TRACE": "1"})
     assert sum("pipe.flow cancel " in line for line in verbose.splitlines()) == 2, verbose
+    pooled = run([pooled_simulation(output)], env={**os.environ, "VUL_PIPELINE_TASK_TRACE": "1"})
+    assert pooled == verbose
     run([ROOT / "build/vulrtlgen", "-m", main, "-o", base / "rtl"],
         error="PIPELINE FLOW is available in vulsimgen")
     for replacement, diagnostic in [
@@ -373,18 +387,22 @@ with tempfile.TemporaryDirectory(prefix="vul-pipeline-37-") as tmp:
         assert actual == reference
         if name == "cpp":
             main = output / "Main"
-            group = [path for path in output.rglob("*.hpp") if "vulstorage::parallelExecute(" in path.read_text()]
-            assert group, "vulsimgen did not group the two independent siblings"
+            generated = "\n".join(path.read_text() for path in output.rglob("*.hpp"))
+            assert "vulstorage::parallelExecute(" in generated, "vulsimgen did not group independent siblings"
+            assert "(early) = /* SAMPLE_AT(1) */ __vul_owner->status.get();" in generated
+            assert generated.count("(late) = /* SAMPLE_AT(3) */ co_await") == 4
+            assert "(confirmed) = /* SAMPLE_AT(3) */ __vul_owner->status.get();" in generated
+            parallel_env = {key: value for key, value in {**os.environ, "VUL_SIM_WORKERS": "2"}.items()
+                            if key != "VUL_PIPELINE_TASK_TRACE"}
             for _ in range(3):
-                parallel = trace(run([main], env={key: value for key, value in
-                    {**os.environ, "VUL_SIM_WORKERS": "2"}.items() if key != "VUL_PIPELINE_TASK_TRACE"}))
-                assert parallel == reference
+                assert trace(run([main], env=parallel_env)) == reference
+            assert trace(run([pooled_simulation(output)], env=parallel_env)) == reference
         if name == "auto":
             reports = list(output.rglob("*.pipeline_sample.cpp.autopipe/result.json"))
             assert len(reports) == 2, reports
             for path in reports:
                 report = json.loads(path.read_text())
-                assert [entry["stage"] for entry in report["samples"]] == [1, 3]
+                assert [entry["stage"] for entry in report["samples"]] == [1, 3, 3, 3]
                 assert list(sorted(report["fixed_port_stages"].values())) == [0, 2]
         print(f"PASS {name}: state reads use the commit visible at their own stages", flush=True)
     (case / "Worker.vul").write_text(WORKER.replace("SAMPLE_AT(3, status, late)",

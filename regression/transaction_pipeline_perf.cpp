@@ -22,18 +22,28 @@ struct FrameStats {
     size_t live = 0;
     size_t peak = 0;
     size_t bytes = 0;
+    std::vector<uintptr_t> heap_pages;
 };
 FrameStats* tracking = nullptr;
 
 } // namespace
 
 void* operator new(size_t size) {
-    void* memory = std::malloc(size ? size : 1);
+    if (size == 0) size = 1;
+    void* memory = std::malloc(size);
     if (!memory) throw std::bad_alloc();
     if (tracking) {
         ++tracking->count;
         tracking->bytes += size;
         tracking->peak = std::max(tracking->peak, ++tracking->live);
+        constexpr uintptr_t page_bytes = 4096;
+        const auto address = reinterpret_cast<uintptr_t>(memory);
+        const auto first_page = address / page_bytes;
+        const auto last_page = (address + size - 1) / page_bytes;
+        if (tracking->heap_pages.capacity() - tracking->heap_pages.size() <= last_page - first_page)
+            std::abort();
+        for (auto page = first_page; page <= last_page; ++page)
+            tracking->heap_pages.push_back(page);
     }
     return memory;
 }
@@ -106,11 +116,16 @@ template<size_t Latency>
 struct Scope {
     [[gnu::noinline]] PipelineTask compute(Observer& observer, uint32_t& output,
                                           uint32_t input, uint64_t cycle) {
+#ifdef VUL_BENCHMARK_DIRECT_REQUEST
+        const uint32_t value = respond(input);
+        observer.record(cycle, 'a', value);
+#else
         uint32_t value = 0;
         co_await PipelineRequest{cycle, "benchmark req1", [&] {
             value = respond(input);
             observer.record(cycle, 'a', value);
         }};
+#endif
         co_await PipelineRequest{cycle + Latency - 1, "benchmark req2", [&] {
             observer.record(cycle + Latency - 1, 'b', value);
         }};
@@ -196,12 +211,25 @@ bool benchmark(size_t count) {
 
         const auto accepted = std::count_if(inputs.begin(), inputs.end(), [](const auto& in) { return in.valid; });
         FrameStats frames;
+        // At most two 4 KiB pages per frame in this workload. Reserve outside the allocator probe.
+        frames.heap_pages.reserve(2 * accepted);
         PipelineTaskMetrics metrics;
+#ifdef VUL_PIPELINE_FRAME_POOL
+        auto* cache = vulstorage::detail::PipelineFramePool::current();
+        cache->clear();
+#endif
         tracking = &frames;
         generated = coroutine<Latency, true>(inputs, nullptr, &metrics);
+        const auto cached = frames.live;
+#ifdef VUL_PIPELINE_FRAME_POOL
+        cache->clear();
+#endif
         tracking = nullptr;
         if (frames.live != 0 || generated != explicit_state) return false;
-        const auto frame_bytes = frames.count ? frames.bytes / frames.count : 0;
+        const auto block_bytes = frames.count ? frames.bytes / frames.count : 0;
+        std::sort(frames.heap_pages.begin(), frames.heap_pages.end());
+        const auto unique_pages = std::unique(frames.heap_pages.begin(), frames.heap_pages.end()) -
+            frames.heap_pages.begin();
 
         std::vector<Event> expected, actual;
         expected.reserve(3 * accepted);
@@ -209,12 +237,12 @@ bool benchmark(size_t count) {
         manual<Latency>(inputs, &expected);
         coroutine<Latency>(inputs, &actual);
         if (actual != expected) return false;
-        std::printf("%zu,%u,%zu,%lld,%.3f,%.3f,%.3f,%.3f,%llu,%llu,%zu,%zu,%zu,%zu\n",
+        std::printf("%zu,%u,%zu,%lld,%.3f,%.3f,%.3f,%.3f,%llu,%llu,%zu,%zu,%zu,%zu,%zu,%zu\n",
                     Latency, valid_percent, cycles, static_cast<long long>(accepted), plain_ns, manual_ns,
                     coroutine_ns, 1000.0 / coroutine_ns,
                     static_cast<unsigned long long>(metrics.slots_checked),
                     static_cast<unsigned long long>(metrics.resumes), frames.count, frames.peak,
-                    frame_bytes, frames.peak * frame_bytes);
+                    block_bytes, frames.peak * block_bytes, cached, static_cast<size_t>(unique_pages));
     }
     return true;
 }
@@ -226,7 +254,8 @@ int main() {
     }
     const size_t count = 200'000;
     std::puts("latency,valid_percent,cycles,accepted,ordinary_ns_cycle,manual_ns_cycle,coroutine_ns_cycle,"
-              "coroutine_mcycle_s,slots_checked,task_resumes,coroutine_allocations,peak_frames,frame_bytes,peak_frame_bytes");
+              "coroutine_mcycle_s,slots_checked,task_resumes,heap_allocations,peak_heap_blocks,"
+              "heap_block_bytes,peak_heap_bytes,cached_blocks_after_drain,distinct_heap_4k_pages");
     if (!benchmark<3>(count) || !benchmark<8>(count) || !benchmark<32>(count) || !benchmark<128>(count)) {
         std::fputs("Transaction benchmark trace mismatch\n", stderr);
         return 1;

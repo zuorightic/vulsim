@@ -184,34 +184,39 @@ struct ConditionalRange {
     size_t begin, then_end, end;
 };
 
-void findPipelineReturns(const string& text, size_t position, size_t limit,
-                         vector<size_t>& returns, vector<size_t>& timing_exits, bool track_exit = true) {
+void findPipelineControl(const string& text, size_t position, size_t limit,
+                         vector<size_t>& returns, vector<size_t>& timing_exits,
+                         vector<size_t>& timed_statements, bool track_timing = true) {
     while (position < limit) {
         position = text.find_first_not_of(" \t\r\n", position);
         if (position >= limit) break;
         const size_t end = statementEnd(text, position);
         if (text[position] == '{') {
-            findPipelineReturns(text, position + 1, end - 1, returns, timing_exits, track_exit);
+            findPipelineControl(text, position + 1, end - 1, returns, timing_exits, timed_statements, track_timing);
         } else if (keywordAt(text, position, "if")) {
             const size_t open = text.find('(', position + 2);
             const size_t body = balancedEnd(text, open, '(', ')') + 1;
             const size_t then_end = statementEnd(text, body);
-            findPipelineReturns(text, body, then_end, returns, timing_exits, track_exit);
+            findPipelineControl(text, body, then_end, returns, timing_exits, timed_statements, track_timing);
             if (then_end < end) {
                 const size_t other = text.find_first_not_of(" \t\r\n", then_end) + 4;
-                findPipelineReturns(text, other, end, returns, timing_exits, track_exit);
+                findPipelineControl(text, other, end, returns, timing_exits, timed_statements, track_timing);
             }
         } else if (keywordAt(text, position, "for") || keywordAt(text, position, "while") ||
                    keywordAt(text, position, "switch")) {
             const size_t open = text.find('(', position);
             const size_t body = balancedEnd(text, open, '(', ')') + 1;
-            findPipelineReturns(text, body, end, returns, timing_exits, false);
+            findPipelineControl(text, body, end, returns, timing_exits, timed_statements, false);
         } else if (keywordAt(text, position, "do")) {
             const size_t body = position + 2;
-            findPipelineReturns(text, body, statementEnd(text, body), returns, timing_exits, false);
+            findPipelineControl(text, body, statementEnd(text, body), returns, timing_exits, timed_statements, false);
         } else if (keywordAt(text, position, "return")) {
             returns.push_back(position);
-            if (track_exit) timing_exits.push_back(position);
+            if (track_timing) timing_exits.push_back(position);
+        } else if (track_timing && (keywordAt(text, position, "AT_STAGE") ||
+                                    keywordAt(text, position, "AFTER_CYCLES") ||
+                                    keywordAt(text, position, "SAMPLE_AT"))) {
+            timed_statements.push_back(position);
         }
         position = end;
     }
@@ -227,7 +232,8 @@ void discardPipelineRequest(VulStaticPipeline& pipe, const VulStaticPipelineRequ
 }
 
 void resolvePipelineStages(VulStaticPipeline& pipe, const vector<size_t>& positions,
-                           const vector<ConditionalRange>& conditions, const vector<size_t>& exits) {
+                           const vector<ConditionalRange>& conditions, const vector<size_t>& exits,
+                           bool direct_calls) {
     using Arrival = std::set<const VulStaticPipelineRequest*>;
     size_t next_request = 0;
     size_t next_condition = 0;
@@ -277,6 +283,9 @@ void resolvePipelineStages(VulStaticPipeline& pipe, const vector<size_t>& positi
                                    describePipelineRequest(pipe, *previous) + " to " +
                                    describePipelineRequest(pipe, call));
             }
+            // Before the first timed operation, the task is already executing in stage 1.
+            call.same_cycle = direct_calls && std::all_of(arrival.begin(), arrival.end(),
+                [&](const auto* previous) { return (previous ? previous->stage : 1) == call.stage; });
             arrival = {&call};
         }
         return arrival;
@@ -327,10 +336,15 @@ void classifyPipelineRequests(VulStaticPipeline& pipe, const string& source, con
     }
     const bool relative = std::any_of(pipe.requests.begin(), pipe.requests.end(),
         [](const auto& request) { return request.relative_cycles.has_value(); });
+    const std::regex jump(R"(\bgoto\b)");
+    const bool has_jump = std::regex_search(reachable, jump);
+    const std::regex exception_control(R"(\b(?:try|catch)\b)");
+    const bool structured = !has_jump && !std::regex_search(reachable, exception_control);
     vector<size_t> exits;
-    if (std::regex_search(searchable, std::regex(R"(\breturn\b)"))) {
+    vector<size_t> timed_statements;
+    if ((structured && !positions.empty()) || std::regex_search(searchable, std::regex(R"(\breturn\b)"))) {
         vector<size_t> returns;
-        findPipelineReturns(searchable, 0, searchable.size(), returns, exits);
+        findPipelineControl(searchable, 0, searchable.size(), returns, exits, timed_statements);
         for (auto position : returns) {
             const auto line = std::upper_bound(line_starts.begin(), line_starts.end(), position) - line_starts.begin() - 1;
             const size_t end = searchable.find_first_not_of(" \t\r\n", position + 6);
@@ -345,8 +359,11 @@ void classifyPipelineRequests(VulStaticPipeline& pipe, const string& source, con
     }
     const bool trace_control = relative || !exits.empty();
     vector<ConditionalRange> conditions;
-    const std::regex jump(R"(\bgoto\b)");
-    const bool has_jump = std::regex_search(reachable, jump);
+    const bool direct_calls = structured && std::all_of(pipe.requests.begin(), pipe.requests.end(),
+        [&](const auto& call) {
+            const auto offset = line_starts.at(call.begin.first) + call.begin.second;
+            return std::binary_search(timed_statements.begin(), timed_statements.end(), offset);
+        });
     if (trace_control && has_jump)
         throw VulException("Relative requests and early returns require structured control flow in PIPELINE '" +
                            pipe.name + "'");
@@ -362,7 +379,7 @@ void classifyPipelineRequests(VulStaticPipeline& pipe, const string& source, con
             const auto else_start = has_else ? next + 4 : then_end;
             const auto else_end = has_else ? statementEnd(searchable, else_start) : then_end;
             const auto inside = [&](auto position) { return position >= then_start && position < else_end; };
-            if (trace_control && reachable.compare(start, 2, "if") == 0 &&
+            if ((trace_control || direct_calls) && reachable.compare(start, 2, "if") == 0 &&
                 (std::any_of(positions.begin(), positions.end(), inside) ||
                  std::any_of(exits.begin(), exits.end(), inside)))
                 conditions.push_back({start, then_end, else_end});
@@ -379,7 +396,7 @@ void classifyPipelineRequests(VulStaticPipeline& pipe, const string& source, con
     }
 
     if (trace_control) {
-        resolvePipelineStages(pipe, positions, conditions, exits);
+        resolvePipelineStages(pipe, positions, conditions, exits, direct_calls);
         return;
     }
     for (size_t j = 1; j < pipe.requests.size(); ++j) {
@@ -392,6 +409,7 @@ void classifyPipelineRequests(VulStaticPipeline& pipe, const string& source, con
                                describePipelineRequest(pipe, next));
         }
     }
+    if (direct_calls) resolvePipelineStages(pipe, positions, conditions, exits, true);
 }
 
 string activeConstexprCode(string text, const VulStaticConfigLib &config) {

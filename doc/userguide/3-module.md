@@ -711,6 +711,8 @@ PIPELINE(staged, 3, IREG(input_value, uint32_t), IVALID(input_valid),
 
 同一端口可以在同一级的互斥 `if/else` 分支各调用一次。即使分支在单个实例内互斥，同一端口的调用若放在不同级，也会因连续输入的实例重叠而被报告为冲突。沿一条可执行路径，固定级按源码顺序保持不递减。同级的后续调用可以使用前一个调用写出的 `RESP`。事务标注是一条独立语句。
 
+如果工具链能证明每条可达路径均已处于目标级，C++ 生成器会直接发出普通调用。若有路径较早到达，生成代码会由 awaiter 等待目标级。参数和响应仍按调用语句的顺序求值。
+
 运行生成的 C++ 仿真时，设置 `VUL_PIPELINE_TASK_TRACE=1` 可记录协程启动、挂起、恢复、释放和复位取消。日志中的 `start` 是该实例首次进入 Execute 的周期，`wake` 是该事件记录的唤醒周期。RTL 的 `*.sv.dbg` 文件记录调用点、预留比例、固定级和内部寄存器。调用点级号从 1 开始，RTLzz 内部计算级从 0 开始。[基线与逐拍回归](../mission/transaction-pipeline-progress.md)
 
 ### 相对延迟
@@ -797,3 +799,5 @@ PIPELINE(filtered, 5, IREG(input, uint32_t), IVALID(input_valid),
 ### 并行仿真
 
 默认单线程。运行生成的 C++ 仿真时设置 `VUL_SIM_WORKERS=2` 可并行执行无跨子树事务连接的相邻兄弟子树。每组 Execute 完成后才继续后续调度，Commit 在组外顺序执行。使用并行模式时，用户的 C++ 辅助代码需自行同步共享的可变宿主状态。协程生命周期跟踪使用单线程。
+
+编译生成的仿真程序时，定义 `VUL_PIPELINE_FRAME_POOL` 可启用协程帧池。线程按块大小复用已释放的帧，最多缓存 128 个不超过 1024 字节的块。普通仿真构建使用系统堆分配。[帧复用实验](../mission/transaction-pipeline-progress.md#帧复用与同拍直接调用)

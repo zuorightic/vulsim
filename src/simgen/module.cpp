@@ -33,20 +33,24 @@ vector<string> coroutineBody(const VulStaticPipeline& pipe) {
         if (request.sample) call << "/* SAMPLE_AT(" << request.stage << ") */ ";
         else call << "/* AT_STAGE(" << request.stage << ", "
                   << std::setprecision(std::numeric_limits<double>::max_digits10) << request.reserve << ") */ ";
-        call << "co_await vulstorage::PipelineRequest{__vul_start + " << request.stage - 1 << ", "
-             << std::quoted(location.file + ":" + std::to_string(location.line) + ":" +
-                            std::to_string(location.column))
-             << ", [&] { return __vul_owner->" << request.port;
+        if (!request.same_cycle) {
+            call << "co_await vulstorage::PipelineRequest{__vul_start + " << request.stage - 1 << ", "
+                 << std::quoted(location.file + ":" + std::to_string(location.line) + ":" +
+                                std::to_string(location.column))
+                 << ", [&] { return ";
+        }
+        call << "__vul_owner->" << request.port;
         if (request.sample) {
-            call << ".get(); }};";
-            return call.str();
+            call << ".get()";
+        } else {
+            call << "(";
+            for (size_t i = 0; i < request.arguments.size(); ++i) {
+                if (i != 0) call << ", ";
+                call << request.arguments[i];
+            }
+            call << ")";
         }
-        call << "(";
-        for (size_t i = 0; i < request.arguments.size(); ++i) {
-            if (i != 0) call << ", ";
-            call << request.arguments[i];
-        }
-        call << "); }};";
+        call << (request.same_cycle ? ";" : "; }};");
         return call.str();
     }, true);
     for (const auto& task : pipe.subtasks) {
@@ -108,8 +112,7 @@ void emitTransactionPipeline(ModuleGenContext& ctx, const VulStaticPipeline& pip
                    capture_parameters + ") {\n");
     decl.push_back(output_locals);
     vulDebugAppendLines(decl, ctx.decl_private_field_debug, coroutineBody(pipe), pipe.codelines_debug);
-    if (pipe.flow) decl.push_back("co_return;\n");
-    decl.push_back("}\n};\n");
+    decl.push_back("co_return;\n}\n};\n");
     std::ostringstream queue_decl;
     queue_decl << (pipe.flow ? "vulstorage::PipelineFlowQueue<" : "vulstorage::PipelineTaskQueue<")
                << scope << ", " << output << ", " << pipe.latency

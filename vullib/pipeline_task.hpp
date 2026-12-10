@@ -9,6 +9,7 @@
 #include <cstdio>
 #include <cstdlib>
 #include <exception>
+#include <new>
 #include <optional>
 #include <stdexcept>
 #include <string>
@@ -16,6 +17,91 @@
 #include <utility>
 
 namespace vulstorage {
+
+namespace detail {
+
+#ifdef VUL_PIPELINE_FRAME_POOL
+// Free blocks belong to the thread that releases them. Live frames can move
+// between workers because their backing storage comes from the global allocator.
+class PipelineFramePool {
+    struct Block { Block* next; };
+    static constexpr size_t Alignment = alignof(std::max_align_t);
+    static constexpr size_t MaxSize = 1024;
+    static constexpr size_t MaxBlocks = 128;
+    std::array<Block*, MaxSize / Alignment + 1> heads_{};
+    size_t count_ = 0;
+    bool& exiting_;
+
+    explicit PipelineFramePool(bool& exiting) : exiting_(exiting) {}
+    ~PipelineFramePool() {
+        exiting_ = true;
+        clear();
+    }
+
+    static size_t index(size_t size) noexcept { return (size + Alignment - 1) / Alignment; }
+
+public:
+    static PipelineFramePool* current() noexcept {
+        static thread_local bool exiting = false;
+        if (exiting) return nullptr;
+        static thread_local PipelineFramePool cache(exiting);
+        return &cache;
+    }
+
+    void* acquire(size_t size) {
+        const auto bin = index(size);
+        auto& head = heads_[bin];
+        if (!head) return allocate(size);
+        auto* block = head;
+        head = block->next;
+        --count_;
+        return block;
+    }
+
+    bool recycle(void* memory, size_t size) noexcept {
+        if (count_ == MaxBlocks) return false;
+        auto& head = heads_[index(size)];
+        head = ::new (memory) Block{head};
+        ++count_;
+        return true;
+    }
+
+    void clear() noexcept {
+        for (auto& head : heads_) {
+            while (head) {
+                auto* block = head;
+                head = block->next;
+                ::operator delete(block);
+            }
+        }
+        count_ = 0;
+    }
+
+    static void* allocate(size_t size) { return ::operator new(index(size) * Alignment); }
+    static bool canCache(size_t size) noexcept { return size <= MaxSize; }
+};
+#endif
+
+struct PipelineFrameAllocation {
+#ifdef VUL_PIPELINE_FRAME_POOL
+    static void* operator new(size_t size) {
+        if (PipelineFramePool::canCache(size)) {
+            if (auto* cache = PipelineFramePool::current()) return cache->acquire(size);
+            return PipelineFramePool::allocate(size);
+        }
+        return ::operator new(size);
+    }
+
+    static void operator delete(void* memory, size_t size) noexcept {
+        if (PipelineFramePool::canCache(size)) {
+            if (auto* cache = PipelineFramePool::current(); cache && cache->recycle(memory, size)) return;
+        }
+        ::operator delete(memory);
+    }
+#endif
+};
+
+} // namespace detail
 
 struct PipelineExecution {
     uint64_t cycle = 0;
@@ -34,7 +120,7 @@ public:
     struct promise_type;
     using Handle = std::coroutine_handle<promise_type>;
 
-    struct promise_type {
+    struct promise_type : detail::PipelineFrameAllocation {
         PipelineExecution state;
 
         PipelineTask get_return_object() noexcept {
@@ -85,7 +171,7 @@ private:
 
 namespace detail {
 
-struct PipelineSubtaskContinuation {
+struct PipelineSubtaskContinuation : PipelineFrameAllocation {
     PipelineExecution* state = nullptr;
     std::coroutine_handle<> parent;
     std::exception_ptr error;

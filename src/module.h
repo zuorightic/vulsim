@@ -154,6 +154,7 @@ struct VulStaticPipelineRequest : VulPipelineRequestSite {
     double reserve;
     vector<int64_t> branches;
     std::optional<int> relative_cycles;
+    bool same_cycle = false;
 };
 
 struct VulPipelineSubtask {

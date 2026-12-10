@@ -160,17 +160,68 @@ env -u VUL_PIPELINE_TASK_TRACE build/transaction_pipeline_perf
 
 128 级用例在 100% 和 1% 的输入有效率下分别分配 200,000 和 1,970 个帧，实际恢复 400,000 和 3,940 次，峰值在途帧为 128 和 6。GCC 的帧为 200 B，Clang 为 136 B，对应的两组峰值帧内存分别为 25,600／1,200 B 和 17,408／816 B。这些字节数只计协程帧。统计的槽位访问只计恢复队列，输出检查仍每推进一拍执行一次。
 
-单帧创建加销毁在代表性测量中约为 7–8 ns，加上一次挂起和后续恢复约为 10–12 ns。两种编译器均保留了帧分配，汇编中可见由协程句柄进入恢复函数的间接调用。请求 wrapper 在恢复函数内直接调用本基准的 `respond`，到达当前级时 awaiter 直接继续执行。深流水线首先消除空槽位扫描，8 级及以下保留原顺序扫描。帧池和进一步消除同拍调用的控制开销可根据实际模块的请求密度继续评估。[规模基准源码](../../regression/transaction_pipeline_perf.cpp) · [唤醒队列](../../vullib/pipeline_task.hpp)
+单帧创建加销毁在代表性测量中约为 7–8 ns，加上一次挂起和后续恢复约为 10–12 ns。两种编译器均保留了帧分配，汇编中可见由协程句柄进入恢复函数的间接调用。请求 wrapper 在恢复函数内直接调用本基准的 `respond`，到达当前级时 awaiter 直接继续执行。深流水线首先消除空槽位扫描，8 级及以下保留原顺序扫描。[规模基准源码](../../regression/transaction_pipeline_perf.cpp) · [唤醒队列](../../vullib/pipeline_task.hpp)
 
-从仓库根目录运行以下命令。回归需要已配置的 CIRCT 和 ASAP7 AutoPipe 环境。全量性能 CSV、对照组 CSV 和回归日志保存在本次工作区的 `build/transaction-pipeline-3.7/`。
+### 帧复用与同拍直接调用
+
+`VUL_PIPELINE_FRAME_POOL` 在编译 C++ 仿真程序时启用帧池。分配仍从系统堆取得存储，释放时把可复用的块交给当前线程的缓存，按对齐后的大小分组。每个线程最多保留 128 个不超过 1024 B 的块。线程退出时释放空闲块。根协程和子协程共用这套分配逻辑。启用帧池后，回归的嵌套任务取消、复位轨迹和双线程输出与普通构建一致。
+
+生成器根据已解析的级约束识别同拍调用。从入口直接到达第 1 级，或各条可达路径都已到达请求所在级时，直接发出普通调用。分支汇合处若有一条路径会提前到达，保留 awaiter。回归检查了同拍握手拒绝后的普通调用、跨级请求的挂起，以及等待后同级采样的直接调用。
+
+实验在同一个逻辑 CPU 上用 GCC 13.3 和 Clang 18.1 各跑 5 次，表中为吞吐中位数，单位为 Mcycle/s。四组沿用同一唤醒调度策略，使用相同输入并逐拍核对手写 FSM 的所有事件。直接调用组把每笔任务在启动拍的第一次请求替换成普通调用。
+
+| 编译器 | 深度 | 输入有效率 | awaiter | 直接调用 | 帧池 + awaiter | 帧池 + 直接调用 |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| GCC | 3 | 100% | 37.23 | 41.38 | 46.87 | 50.57 |
+| GCC | 128 | 100% | 39.18 | 43.12 | 51.05 | 56.25 |
+| GCC | 128 | 1% | 381.50 | 382.83 | 381.46 | 392.40 |
+| Clang | 3 | 100% | 36.07 | 40.72 | 42.69 | 49.77 |
+| Clang | 128 | 100% | 39.96 | 44.14 | 51.31 | 58.60 |
+| Clang | 128 | 1% | 429.18 | 417.82 | 441.76 | 443.66 |
+
+保留 awaiter 时，128 级满载的堆分配次数从 200,000 降为 128。GCC 的峰值帧块字节数从 25,600 变为 26,624，排空后池中保留 128 个块。1% 输入有效率时，堆分配次数从 1,970 降为 6，并在排空时保留 6 个块。该统计覆盖帧的堆块，另有线程本地的缓存索引。
+
+用帧块覆盖的不同 4 KiB 虚拟地址页数评估局部性。保留 awaiter 时，128 级满载加池后，GCC 从 9 页变为 8 页，Clang 从 8 页变为 7 页。1% 有效输入时分别从 1 页变为 4 页、从 2 页变为 5 页。能否缩小页数取决于输入密度和分配器复用方式。本机限制读取 Cache Miss 硬件计数器。考虑到稀疏用例的结果和缓存保留的内存，帧池作为编译时选项。
+
+采用默认分配时，同拍直接调用使本基准中 GCC 的帧从 200 B 缩到 152 B，Clang 从 136 B 缩到 128 B。后一条跨级请求仍通过协程句柄恢复，并保留跨拍携带的响应值。GCC 与 Clang 的生成代码、四组 CSV 和测试日志位于 `build/transaction-pipeline-chapter2/`。[分配实现](../../vullib/pipeline_task.hpp) · [基准源码](../../regression/transaction_pipeline_perf.cpp)
+
+### 显式 FSM 与 RTL 可行性
+
+以固定三级用例为例，每笔输入在边沿 `N` 提交。状态以各级有效位编码，因此多个实例可同时处于不同级。跨拍所需的 `b = response + 10` 随有效位转移。
+
+| 状态进入条件 | Execute 动作 | 本拍 Commit |
+| --- | --- | --- |
+| 第 1 级，已提交 `input_valid` | 发起 `req1`，读取当拍响应并计算 `b` | 写入 `stage1` 和 `stage1_valid`，进入第 2 级 |
+| 第 2 级，`stage1_valid` | 把 `b` 向下传递 | 写入 `stage2` 和 `stage2_valid`，进入第 3 级 |
+| 第 3 级，`stage2_valid` | 用 `b` 发起 `req2` | 在 `N+3` 提交有效输出，实例完成 |
+
+每级把上一状态的有效位推进一拍。空拍使该级的事务条件为假。复位清除在途有效位，取消随后尚未触发的请求。固定级标注确定动作位置，数据依赖确定需要保存在级寄存器中的值。若多个动作处于同一级，可以保留源码中的顺序和条件，作为该级的组合逻辑。
+
+回归先由 `Manual.vul` 的显式状态生成 C++、原生 RTL 和 CIRCT RTL，再对比 `Coroutine.vul` 的生成结果。请求出现在同一拍，响应、服务提交、输出、空拍和复位后的重启均与同一份参考轨迹一致。[显式级状态模型](../../regression/transaction_pipeline_reference/Manual.vul) · [顺序式约束模型](../../regression/transaction_pipeline_reference/Coroutine.vul) · [可重复回归](../../regression/generator_transaction_pipeline.py)
+
+从仓库根目录运行以下命令。回归需要已配置的 CIRCT 和 AutoPipe 环境。最初的唤醒队列实验数据位于 `build/transaction-pipeline-3.7/`，帧池与同拍调用的对照写入 `build/transaction-pipeline-chapter2/`。
 
 ```bash
 cmake --build build --target vulsimgen vulrtlgen -j8
 VUL_REGRESSION_CIRCT=1 python3 -B regression/generator_transaction_pipeline.py
 VUL_REGRESSION_CIRCT=1 python3 -B regression/generator_transaction_pipeline_37.py
+out=build/transaction-pipeline-chapter2
+mkdir -p "$out"
+cpu=$(python3 -c 'import os; print(min(os.sched_getaffinity(0)))')
 for compiler in g++ clang++; do
-    "$compiler" -std=c++20 -O3 -Ivullib regression/transaction_pipeline_perf.cpp -o "build/transaction_pipeline_perf-$compiler"
-    env -u VUL_PIPELINE_TASK_TRACE "build/transaction_pipeline_perf-$compiler"
+    for variant in await direct pool pool-direct; do
+        flags=()
+        case $variant in pool*) flags+=(-DVUL_PIPELINE_FRAME_POOL);; esac
+        case $variant in *direct) flags+=(-DVUL_BENCHMARK_DIRECT_REQUEST);; esac
+        binary="$out/$compiler-$variant"
+        "$compiler" -std=c++20 -O3 -Ivullib "${flags[@]}" regression/transaction_pipeline_perf.cpp -o "$binary"
+    done
+    for trial in {1..5}; do
+        for variant in await direct pool pool-direct; do
+            binary="$out/$compiler-$variant"
+            env -u VUL_PIPELINE_TASK_TRACE taskset -c "$cpu" "$binary" > "$binary-$trial.csv"
+        done
+    done
 done
 ```
 

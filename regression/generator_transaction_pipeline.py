@@ -62,6 +62,13 @@ with tempfile.TemporaryDirectory(prefix='vul-transaction-pipeline-') as tmp:
     generate('vulsimgen', case, reference_out)
     reference_log = run([reference_out / 'run.sh'])
     assert 'TRANSACTION REFERENCE PASS' in reference_log
+    for name, tool, flags in BACKENDS[1:]:
+        output = base / f'explicit-fsm-{name}'
+        generate(tool, case, output, flags=flags)
+        log = run([output / 'run.sh'])
+        assert 'TRANSACTION REFERENCE PASS' in log
+        assert trace(log) == trace(reference_log)
+        print(f'PASS {name}: explicit stage state, transitions and outputs match the C++ reference', flush=True)
 
     top = case / 'Top.vul'
     top_source = top.read_text().replace('CHILD_INSTANCE(Manual, manual)', 'CHILD_INSTANCE(Coroutine, manual)')
@@ -381,6 +388,10 @@ with tempfile.TemporaryDirectory(prefix='vul-transaction-pipeline-') as tmp:
         if handshake_trace is None:
             handshake_trace = trace(log)
         assert trace(log) == handshake_trace
+        if name == 'sim':
+            code = next(output.rglob('manual.decl.hpp')).read_text()
+            assert re.search(r'AT_STAGE\(1, [^)]+\) \*/ __vul_owner->req1\(', code)
+            assert re.search(r'AT_STAGE\(3, [^)]+\) \*/ co_await .*__vul_owner->req2\(', code)
         if name == 'auto':
             report = transaction_report(output)
             assert report['fixed_port_stages']['__vul_transaction_req1__rdy__'] == 0
@@ -398,6 +409,10 @@ with tempfile.TemporaryDirectory(prefix='vul-transaction-pipeline-') as tmp:
         output = base / f'handshake-same-cycle-{name}'
         generate(tool, case, output, flags=flags)
         assert 'TRANSACTION REFERENCE PASS' in run([output / 'run.sh'])
+        if name == 'sim':
+            code = next(output.rglob('manual.decl.hpp')).read_text()
+            assert re.search(r'AT_STAGE\(1, [^)]+\) \*/ __vul_owner->req2\(', code)
+            assert 'co_await vulstorage::PipelineRequest' not in code
     print('PASS handshake rejection and zero relative delay trigger the next request in the same cycle', flush=True)
 
     coroutine.write_text(annotated.replace(first, 'AT_STAGE(1, 0.2, req1(input_value, a), a);'))
