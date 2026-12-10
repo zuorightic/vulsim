@@ -353,7 +353,8 @@ void validateModuleConnections(const VulStaticModuleInstance &original) {
                 std::string call_sites;
                 for (const auto& pipe : child.pipelines) {
                     for (const auto& request : pipe.requests) {
-                        if (request.port == req_name) call_sites += "\n" + describePipelineRequest(pipe, request);
+                        if (!request.sample && request.port == req_name)
+                            call_sites += "\n" + describePipelineRequest(pipe, request);
                     }
                 }
                 throw VulException(

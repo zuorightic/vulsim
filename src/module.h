@@ -140,6 +140,7 @@ struct VulPipelineRequestSite {
     std::pair<size_t, size_t> begin;
     std::pair<size_t, size_t> callee;
     std::pair<size_t, size_t> end;
+    bool sample = false;
 };
 
 struct VulTempPipelineRequest : VulPipelineRequestSite {
@@ -155,11 +156,34 @@ struct VulStaticPipelineRequest : VulPipelineRequestSite {
     std::optional<int> relative_cycles;
 };
 
+struct VulPipelineSubtask {
+    size_t declaration_line;
+    size_t opening_line;
+    size_t closing_line;
+    string name;
+    string type;
+    string value;
+};
+
+struct VulPipelineFlow {
+    string ready, stall, cancel;
+    string interval, capacity;
+    VulDebugLoc location;
+};
+
+struct VulStaticPipelineFlow {
+    string ready, stall, cancel;
+    size_t interval, capacity;
+};
+
 struct VulTempPipeline {
     string name, latency;
     VulDebugLoc declaration_loc;
     vector<string> endpoints, codelines;
     VulDebugLocs codelines_debug;
+    vector<VulPipelineSubtask> subtasks;
+    vector<size_t> subtask_returns;
+    std::optional<VulPipelineFlow> flow;
 };
 struct VulStaticPipeline {
     string name;
@@ -169,11 +193,15 @@ struct VulStaticPipeline {
     VulDebugLocs codelines_debug;
     vector<VulStaticPipelineRequest> requests;
     vector<std::pair<size_t, size_t>> early_returns;
+    vector<VulPipelineSubtask> subtasks;
+    vector<size_t> subtask_returns;
+    std::optional<VulStaticPipelineFlow> flow;
 };
 
 vector<string> rewritePipelineRequests(const VulStaticPipeline& pipe,
     const std::function<string(const VulStaticPipelineRequest&)>& replace, bool coroutine = false);
 string describePipelineRequest(const VulStaticPipeline& pipe, const VulStaticPipelineRequest& request);
+string pipelineSamplePort(const VulStaticPipelineRequest& sample);
 bool mutuallyExclusivePipelineRequests(const VulStaticPipelineRequest& first,
                                        const VulStaticPipelineRequest& second);
 

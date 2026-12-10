@@ -133,6 +133,7 @@ void setupUpdateSequence(shared_ptr<VulStaticModuleInstance> &top) {
             auto& edges = logic_block_call_graph[uint64_t(id) << 32];
             std::map<string, vector<const VulStaticPipelineRequest*>> sites_by_port;
             for (const auto& request : pipe.requests) {
+                if (request.sample) continue;
                 auto& sites = sites_by_port[request.port];
                 const bool exclusive = !sites.empty() && std::all_of(sites.begin(), sites.end(), [&](const auto* other) {
                     return request.stage == other->stage && mutuallyExclusivePipelineRequests(request, *other);

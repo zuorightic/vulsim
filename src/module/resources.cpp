@@ -80,10 +80,40 @@ void staticalizeResources(InstantiationContext &ctx) {
         result.endpoints = pipe.endpoints;
         result.codelines = pipe.codelines;
         result.codelines_debug = pipe.codelines_debug;
+        result.subtasks = pipe.subtasks;
+        result.subtask_returns = pipe.subtask_returns;
+        if (pipe.flow) {
+            const auto& flow = *pipe.flow;
+            VulErrorContextGuard location(flow.location.file + ":" + std::to_string(flow.location.line));
+            const auto interval = calculateConstexprValue(flow.interval, local_config_lib);
+            const auto capacity = calculateConstexprValue(flow.capacity, local_config_lib);
+            if (interval < 1 || capacity < 1 || capacity > latency)
+                throw VulException("PIPELINE FLOW requires positive II and capacity in 1..latency");
+            for (const auto& name : {flow.stall, flow.cancel}) {
+                if (name == "false") continue;
+                const auto reg = std::find_if(instance.registers.begin(), instance.registers.end(),
+                    [&](const auto& reg) { return reg.name == name; });
+                if (reg == instance.registers.end() || reg->role != VulRegisterRole::Ordinary ||
+                    reg->signature.toString() != "bool" || !reg->dims.empty())
+                    throw VulException("PIPELINE FLOW control must be an ordinary scalar bool REGISTER: " + name);
+            }
+            result.flow = VulStaticPipelineFlow{flow.ready, flow.stall, flow.cancel,
+                                                static_cast<size_t>(interval), static_cast<size_t>(capacity)};
+        }
         for (const auto& request : parsePipelineRequests(pipe.codelines, pipe.codelines_debug)) {
             VulErrorContextGuard request_location{request.location.file + ":" +
                 std::to_string(request.location.line) + ":" + std::to_string(request.location.column)};
             const auto stage = calculateConstexprValue(request.stage_expression, local_config_lib);
+            if (request.sample) {
+                if (stage < 1 || stage > latency)
+                    throw VulException("SAMPLE_AT stage must be between 1 and " + std::to_string(latency));
+                const auto reg = std::find_if(instance.registers.begin(), instance.registers.end(),
+                    [&](const auto& reg) { return reg.name == request.port; });
+                if (reg == instance.registers.end() || reg->role != VulRegisterRole::Ordinary || !reg->dims.empty())
+                    throw VulException("SAMPLE_AT requires an ordinary scalar REGISTER: " + request.port);
+                result.requests.push_back({request, static_cast<int>(stage), 0, {}, std::nullopt});
+                continue;
+            }
             if (request.relative && (stage < 0 || stage > latency))
                 throw VulException("AFTER_CYCLES for '" + request.port + "' must be between 0 and " +
                                    std::to_string(latency));

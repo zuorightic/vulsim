@@ -210,8 +210,17 @@ public:
         for (size_t i = 2; i < entry.args.size(); ++i) {
             auto endpoint = parseMacroFragment(entry.args[i], entry.arg_pos.at(i));
             const string kind = endpoint.name;
+            if (kind == "FLOW") {
+                if (pipe.flow || endpoint.has_body || endpoint.args.size() != 5)
+                    throw VulException("PIPELINE FLOW expects ready name, initiation interval, capacity, stall register and cancel register");
+                const auto& args = endpoint.args;
+                context.declareName(args[0], "PIPELINE FLOW", endpoint);
+                pipe.flow = VulPipelineFlow{args[0], args[3], args[4], args[1], args[2],
+                                            context.toDebugLoc(endpoint.pos)};
+                continue;
+            }
             if (kind != "IREG" && kind != "OREG" && kind != "IVALID" && kind != "OVALID")
-                throw VulException("PIPELINE only accepts IREG, OREG, IVALID and OVALID endpoints at " + context.getOriginalPosition(endpoint.pos));
+                throw VulException("PIPELINE expects IREG, OREG, IVALID, OVALID or FLOW at " + context.getOriginalPosition(endpoint.pos));
             if (kind != "IREG" && endpoint.has_body)
                 throw VulException(kind + " does not accept a reset block at " + context.getOriginalPosition(endpoint.pos));
             endpoint = normalizeDeclaration(endpoint, context.getOriginalPosition(endpoint.pos));
@@ -234,6 +243,7 @@ public:
         }
         if (!inputs || !outputs) throw VulException("PIPELINE requires at least one IREG and one OREG");
         if (iv != ov || iv > 1 || ov > 1) throw VulException("PIPELINE requires exactly one IVALID and one OVALID, or neither");
+        if (pipe.flow && !iv) throw VulException("PIPELINE FLOW requires IVALID and OVALID");
         pipe.codelines = entry.body;
         pipe.codelines_debug = context.bodyDebugLocs(entry);
         context.temp.pipelines.push_back(std::move(pipe));

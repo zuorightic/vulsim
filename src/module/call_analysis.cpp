@@ -48,10 +48,9 @@ void detectRequestCallInLogicBlocks(VulStaticModuleInstance &module_instance) {
         }
     }
     for (auto& pipe : module_instance.pipelines) {
-        if (valid_function_names.empty()) continue;
         vector<size_t> line_starts;
         const auto source = vulmodule::detail::pipelineRequestCode(pipe, line_starts);
-        if (pipe.requests.empty() && std::none_of(valid_function_names.begin(), valid_function_names.end(),
+        if (pipe.requests.empty() && !pipe.flow && std::none_of(valid_function_names.begin(), valid_function_names.end(),
                 [&](const auto& entry) {
                     return !vulmodule::detail::transactionCallIndices(source, entry.first, true).empty();
                 })) continue;
@@ -69,7 +68,8 @@ void detectRequestCallInLogicBlocks(VulStaticModuleInstance &module_instance) {
             for (const auto& [offset, index] : vulmodule::detail::transactionCallIndices(text, name, true)) {
                 const bool annotated = index.empty() && std::any_of(pipe.requests.begin(), pipe.requests.end(),
                     [&](const auto& site) {
-                        return site.port == name && offset == line_starts.at(site.callee.first) + site.callee.second;
+                        return !site.sample && site.port == name &&
+                            offset == line_starts.at(site.callee.first) + site.callee.second;
                     });
                 if (annotated) continue;
                 const auto line = std::upper_bound(line_starts.begin(), line_starts.end(), offset) - line_starts.begin() - 1;
@@ -299,7 +299,7 @@ void classifyPipelineRequests(VulStaticPipeline& pipe, const string& source, con
         discardPipelineRequest(pipe, request);
         return true;
     });
-    if (pipe.requests.empty()) return;
+    if (pipe.requests.empty() && !pipe.flow) return;
     vector<size_t> positions;
     positions.reserve(pipe.requests.size());
     for (const auto& request : pipe.requests) {

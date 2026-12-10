@@ -145,7 +145,7 @@ endforeach()
 # Copy project runtime directories to the build directory on each build:
 # - vullib: only top-level files (non-recursive)
 # - example: full directory recursively
-file(GLOB VULLIB_TOP_LEVEL_ITEMS RELATIVE "${CMAKE_CURRENT_SOURCE_DIR}" "vullib/*")
+file(GLOB VULLIB_TOP_LEVEL_ITEMS CONFIGURE_DEPENDS RELATIVE "${CMAKE_CURRENT_SOURCE_DIR}" "vullib/*")
 set(VULLIB_COPY_COMMANDS "")
 foreach(item ${VULLIB_TOP_LEVEL_ITEMS})
     if(NOT IS_DIRECTORY "${CMAKE_CURRENT_SOURCE_DIR}/${item}")

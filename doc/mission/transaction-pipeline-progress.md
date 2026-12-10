@@ -135,9 +135,44 @@ g++ -std=c++20 -O3 -Ivullib regression/transaction_pipeline_perf.cpp -o build/tr
 env -u VUL_PIPELINE_TASK_TRACE build/transaction_pipeline_perf
 ```
 
-## 后续工作
+## 第 3.7 节动态执行与性能验证
 
-第二章剩余的性能规模实验、并行仿真、动态资源约束、通用跨函数执行和可变硬件状态采样见实施计划第 3.7 节。[第二章待推进工作](transaction-pipeline-plan.md#37-第二章待推进工作)
+### 动态资源、父子协程与硬件状态
+
+`FLOW` 在 C++ 仿真中用已提交的 IVALID、stall 和 cancel 决定是否推进和接收输入。回归用 `II=2`、在途上限 2 和总延迟 5，使用独立的手写逐拍模型预测接收拍、发起拍、状态提交及有效输出。两个生产者同时提出输入时，较高优先级端口取得唯一的入口名额。用例还检查了因 II 被阻塞的输入可撤回、因容量受限的输入可跨暂停保持，以及取消时已执行的服务调用保留已提交的副作用。
+
+相同用例在 `void` 子协程中等待带返回值的子协程，并经父任务的局部引用传递值。取消和复位均覆盖仍有两层协程挂起的时刻。固定时序的嵌套用例另在 C++、原生 RTL、CIRCT 和 AutoPipe 核对调用轨迹。动态约束用于 C++ 仿真，RTL 生成器继续使用固定级推进。
+
+`SAMPLE_AT` 用例每拍修改寄存器，第 1 级读到输入提交时的值，第 3 级读到后续提交的值，输出同时依赖两次采样。C++、原生 RTL、CIRCT 和 ASAP7 AutoPipe 选中 RTL 的 40 拍逐拍结果一致。AutoPipe 报告中的采样端口位于内部级 0 和 2。两个相同的兄弟子树用不同输入数据运行，三次双线程 Execute 的结果与单线程逐拍一致。线程以子树为执行单元，Commit 在每组 Execute 的同步之后顺序进行。[第 3.7 节回归](../../regression/generator_transaction_pipeline_37.py) · [固定时序回归](../../regression/generator_transaction_pipeline.py)
+
+### 唤醒队列与规模实验
+
+每个配置输入 20 万拍，再排空尾部。流水深度取 3、8、32、128，输入有效率取 100%、50%、10%、1%、0%。普通函数核对输出累计值，手写 FSM 核对全部事务和输出的拍号、数据及同拍顺序。GCC 13.3 和 Clang 18.1 分别以 `-O3` 编译。对照组用同一运行时，在本地副本中关闭唤醒桶。下表的吞吐是固定到同一个逻辑 CPU 后三次运行的中位数。
+
+| 深度 | 输入有效率 | 恢复前检查的槽位数，扫描 → 唤醒桶 | GCC 吞吐，扫描 → 唤醒桶（Mcycle/s） | Clang 吞吐，扫描 → 唤醒桶（Mcycle/s） |
+| ---: | ---: | ---: | ---: | ---: |
+| 3 | 100% | 600,006 → 600,006 | 40.14 → 39.67 | 39.00 → 38.22 |
+| 32 | 100% | 6,400,992 → 400,000 | 15.37 → 45.01 | 24.78 → 43.67 |
+| 32 | 1% | 6,400,992 → 3,940 | 23.91 → 432.86 | 54.20 → 430.79 |
+| 128 | 100% | 25,616,256 → 400,000 | 7.35 → 43.99 | 11.15 → 43.15 |
+| 128 | 1% | 25,616,256 → 3,940 | 7.05 → 388.28 | 15.02 → 413.23 |
+| 128 | 0% | 25,616,256 → 0 | 11.61 → 440.53 | 20.52 → 514.68 |
+
+128 级用例在 100% 和 1% 的输入有效率下分别分配 200,000 和 1,970 个帧，实际恢复 400,000 和 3,940 次，峰值在途帧为 128 和 6。GCC 的帧为 200 B，Clang 为 136 B，对应的两组峰值帧内存分别为 25,600／1,200 B 和 17,408／816 B。这些字节数只计协程帧。统计的槽位访问只计恢复队列，输出检查仍每推进一拍执行一次。
+
+单帧创建加销毁在代表性测量中约为 7–8 ns，加上一次挂起和后续恢复约为 10–12 ns。两种编译器均保留了帧分配，汇编中可见由协程句柄进入恢复函数的间接调用。请求 wrapper 在恢复函数内直接调用本基准的 `respond`，到达当前级时 awaiter 直接继续执行。深流水线首先消除空槽位扫描，8 级及以下保留原顺序扫描。帧池和进一步消除同拍调用的控制开销可根据实际模块的请求密度继续评估。[规模基准源码](../../regression/transaction_pipeline_perf.cpp) · [唤醒队列](../../vullib/pipeline_task.hpp)
+
+从仓库根目录运行以下命令。回归需要已配置的 CIRCT 和 ASAP7 AutoPipe 环境。全量性能 CSV、对照组 CSV 和回归日志保存在本次工作区的 `build/transaction-pipeline-3.7/`。
+
+```bash
+cmake --build build --target vulsimgen vulrtlgen -j8
+VUL_REGRESSION_CIRCT=1 python3 -B regression/generator_transaction_pipeline.py
+VUL_REGRESSION_CIRCT=1 python3 -B regression/generator_transaction_pipeline_37.py
+for compiler in g++ clang++; do
+    "$compiler" -std=c++20 -O3 -Ivullib regression/transaction_pipeline_perf.cpp -o "build/transaction_pipeline_perf-$compiler"
+    env -u VUL_PIPELINE_TASK_TRACE "build/transaction_pipeline_perf-$compiler"
+done
+```
 
 ## 复现最小对照
 

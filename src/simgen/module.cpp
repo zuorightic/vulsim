@@ -27,15 +27,21 @@ namespace detail {
 namespace {
 
 vector<string> coroutineBody(const VulStaticPipeline& pipe) {
-    return rewritePipelineRequests(pipe, [](const auto& request) {
+    auto body = rewritePipelineRequests(pipe, [](const auto& request) {
         const auto& location = request.location;
         std::ostringstream call;
-        call << "/* AT_STAGE(" << request.stage << ", "
-             << std::setprecision(std::numeric_limits<double>::max_digits10) << request.reserve
-             << ") */ co_await vulstorage::PipelineRequest{__vul_start + " << request.stage - 1 << ", "
+        if (request.sample) call << "/* SAMPLE_AT(" << request.stage << ") */ ";
+        else call << "/* AT_STAGE(" << request.stage << ", "
+                  << std::setprecision(std::numeric_limits<double>::max_digits10) << request.reserve << ") */ ";
+        call << "co_await vulstorage::PipelineRequest{__vul_start + " << request.stage - 1 << ", "
              << std::quoted(location.file + ":" + std::to_string(location.line) + ":" +
                             std::to_string(location.column))
-             << ", [&] { return __vul_owner->" << request.port << "(";
+             << ", [&] { return __vul_owner->" << request.port;
+        if (request.sample) {
+            call << ".get(); }};";
+            return call.str();
+        }
+        call << "(";
         for (size_t i = 0; i < request.arguments.size(); ++i) {
             if (i != 0) call << ", ";
             call << request.arguments[i];
@@ -43,6 +49,21 @@ vector<string> coroutineBody(const VulStaticPipeline& pipe) {
         call << "); }};";
         return call.str();
     }, true);
+    for (const auto& task : pipe.subtasks) {
+        for (size_t line = task.declaration_line; line < task.opening_line; ++line)
+            body.at(line) = "\n";
+        // The closure belongs to the parent frame and stays alive until the child finishes.
+        body.at(task.opening_line) = "auto " + task.name + " = [&]() -> vulstorage::PipelineSubtask<" +
+            task.type + "> {\n";
+        const string assignment = task.value.empty() ? "" : task.type + " " + task.value + " = ";
+        body.at(task.closing_line) = (task.value.empty() ? "co_return; }; " : "}; ") +
+            assignment + "co_await " + task.name + "();\n";
+    }
+    for (const auto line : pipe.subtask_returns) {
+        auto& code = body.at(line);
+        code.replace(0, code.find(" = ") + 3, "co_return ");
+    }
+    return body;
 }
 
 void emitTransactionPipeline(ModuleGenContext& ctx, const VulStaticPipeline& pipe) {
@@ -87,14 +108,24 @@ void emitTransactionPipeline(ModuleGenContext& ctx, const VulStaticPipeline& pip
                    capture_parameters + ") {\n");
     decl.push_back(output_locals);
     vulDebugAppendLines(decl, ctx.decl_private_field_debug, coroutineBody(pipe), pipe.codelines_debug);
+    if (pipe.flow) decl.push_back("co_return;\n");
     decl.push_back("}\n};\n");
     std::ostringstream queue_decl;
-    queue_decl << "vulstorage::PipelineTaskQueue<" << scope << ", " << output << ", " << pipe.latency
-               << "> " << queue << '{' << std::quoted(ctx.mod.concatInstancePath("::", true) + "." + pipe.name)
-               << "};\n";
+    queue_decl << (pipe.flow ? "vulstorage::PipelineFlowQueue<" : "vulstorage::PipelineTaskQueue<")
+               << scope << ", " << output << ", " << pipe.latency
+               << "> " << queue << '{' << std::quoted(ctx.mod.concatInstancePath("::", true) + "." + pipe.name);
+    if (pipe.flow) queue_decl << ", " << pipe.flow->interval << ", " << pipe.flow->capacity;
+    queue_decl << "};\n";
     decl.push_back(queue_decl.str());
+    string controls;
+    if (pipe.flow) {
+        auto read = [](const string& name) { return name == "false" ? name : name + ".get()"; };
+        controls = read(pipe.flow->stall) + ", " + read(pipe.flow->cancel);
+        decl.push_back("bool " + pipe.flow->ready + "() const { return " + queue + ".ready(" +
+                       controls + "); }\n");
+    }
     decl.push_back("void " + prefix + "_execute() {\n");
-    decl.push_back(queue + ".execute(" + input_valid + ",\n");
+    decl.push_back(queue + ".execute(" + input_valid + (controls.empty() ? "" : ", " + controls) + ",\n");
     decl.push_back("[&](auto& __vul_scope, auto& __vul_result, uint64_t __vul_cycle) {\n");
     decl.push_back("return __vul_scope.compute(this, __vul_cycle, __vul_result" + captured_inputs + ");\n");
     decl.push_back("}, [&](const auto* __vul_value) {\n" + writes + "});\n}\n");
@@ -147,7 +178,7 @@ void emitTicksAndHelpers(ModuleGenContext &ctx) {
     }
 
     for (const auto &pipe : mod.pipelines) {
-        if (!pipe.requests.empty()) {
+        if (!pipe.requests.empty() || pipe.flow) {
             emitTransactionPipeline(ctx, pipe);
             continue;
         }
@@ -274,8 +305,9 @@ StaticModuleCodeHpp genStaticModuleCodeHpp(const VulStaticModuleInstance &origin
     decl.push_back("#include \"common.h\"\n");
     decl.push_back("#include \"header.hpp\"\n");
     decl.push_back("#include \"vullib.h\"\n");
+    decl.push_back("#include \"parallel_execute.hpp\"\n");
     if (std::any_of(mod.pipelines.begin(), mod.pipelines.end(),
-                    [](const auto& pipe) { return !pipe.requests.empty(); }))
+                    [](const auto& pipe) { return !pipe.requests.empty() || pipe.flow.has_value(); }))
         decl.push_back("#include \"pipeline_task.hpp\"\n");
     decl.push_back("#include <stdexcept>\n");
     decl.push_back("\n");
@@ -360,8 +392,22 @@ StaticModuleCodeHpp genStaticModuleCodeHpp(const VulStaticModuleInstance &origin
 
     // tick function implementations
     impl.push_back("void " + mod_class_name + "::" + TickFunctionName + "() {\n");
+    vector<string> independent;
+    auto flush = [&] {
+        if (independent.size() == 1) impl.push_back(CodeTab + independent.front() + ";\n");
+        if (independent.size() > 1) {
+            string launch = CodeTab + "vulstorage::parallelExecute(";
+            for (size_t index = 0; index < independent.size(); ++index) {
+                if (index) launch += ", ";
+                launch += "[&] { " + independent[index] + "; }";
+            }
+            impl.push_back(launch + ");\n");
+        }
+        independent.clear();
+    };
     for (const auto &id : mod.update_seq) {
         if (id == mod.instance_id) {
+            flush();
             for (const auto &pipe : mod.pipelines) impl.push_back(CodeTab + "__vul_pipeline_" + pipe.name + "_execute();\n");
             // tick functions here
             for (uint64_t i = 0; i < mod.tick_blocks.size(); i++) {
@@ -370,12 +416,22 @@ StaticModuleCodeHpp genStaticModuleCodeHpp(const VulStaticModuleInstance &origin
         } else {
             for (const auto &inst_ptr : mod.children) {
                 if (inst_ptr->instance_id == id) {
-                    impl.push_back(CodeTab + childPtrFieldName(inst_ptr->instance_path.back(), {}) + "->" + TickFunctionName + "();\n");
+                    const auto& name = inst_ptr->instance_path.back();
+                    const string call = childPtrFieldName(name, {}) + "->" + TickFunctionName + "()";
+                    const bool shared = std::any_of(mod.req_connections.begin(), mod.req_connections.end(),
+                        [&](const auto& conn) { return conn.req_instance == name || conn.serv_instance == name; });
+                    if (shared) {
+                        flush();
+                        impl.push_back(CodeTab + call + ";\n");
+                    } else {
+                        independent.push_back(call);
+                    }
                     break;
                 }
             }
         }
     }
+    flush();
     impl.push_back("}\n");
     impl.push_back("\n");
 

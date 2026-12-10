@@ -96,7 +96,7 @@ MacroEntry normalizeDeclaration(const MacroEntry &entry, const string &location)
             auto a = trim(entry.args[count]);
             const auto open = a.find('(');
             const string kind = trim(a.substr(0, open));
-            if (kind == "IREG" || kind == "OREG" || kind == "IVALID" || kind == "OVALID") break;
+            if (kind == "IREG" || kind == "OREG" || kind == "IVALID" || kind == "OVALID" || kind == "FLOW") break;
             ++count;
         }
         // Normalize fixed attributes independently of the nested declaration tail.

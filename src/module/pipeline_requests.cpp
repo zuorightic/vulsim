@@ -6,8 +6,10 @@
 vector<VulTempPipelineRequest> vulmodule::detail::parsePipelineRequests(
     const vector<string>& lines, const VulDebugLocs& debug) {
     auto markers = cppparse::findStatementMacros(lines, "AT_STAGE");
-    auto relative = cppparse::findStatementMacros(lines, "AFTER_CYCLES");
-    markers.insert(markers.end(), std::make_move_iterator(relative.begin()), std::make_move_iterator(relative.end()));
+    for (const string& name : {"AFTER_CYCLES", "SAMPLE_AT"}) {
+        auto extra = cppparse::findStatementMacros(lines, name);
+        markers.insert(markers.end(), std::make_move_iterator(extra.begin()), std::make_move_iterator(extra.end()));
+    }
     std::sort(markers.begin(), markers.end(), [](const auto& left, const auto& right) {
         const auto& a = left.entry.pos;
         const auto& b = right.entry.pos;
@@ -25,6 +27,22 @@ vector<VulTempPipelineRequest> vulmodule::detail::parsePipelineRequests(
         VulErrorContextGuard guard(annotation + " at " + loc.file + ":" + std::to_string(loc.line) + ":" +
                                    std::to_string(loc.column));
         const auto& args = marker.entry.args;
+        if (annotation == "SAMPLE_AT") {
+            if (args.size() != 3 || !isValidIdentifier(args[1]) || args[2].empty())
+                throw VulException("SAMPLE_AT expects a stage, a local REGISTER name and a writable target");
+            const auto source = marker.entry.arg_pos[1];
+            VulTempPipelineRequest sample;
+            sample.sample = true;
+            sample.port = args[1];
+            sample.acceptance_target = args[2];
+            sample.location = sourceLocation(source);
+            sample.begin = {marker.entry.pos.line, marker.entry.pos.column};
+            sample.callee = {source.line, source.column};
+            sample.end = {marker.end.line, marker.end.column};
+            sample.stage_expression = args[0];
+            requests.push_back(std::move(sample));
+            continue;
+        }
         if (args.size() != 3 && args.size() != 4)
             throw VulException(annotation + " expects a cycle constraint, a reserve ratio, a REQUEST call and an optional acceptance target");
         const auto& callee = marker.entry.arg_pos[2];
@@ -54,9 +72,13 @@ vector<VulTempPipelineRequest> vulmodule::detail::parsePipelineRequests(
 
 string describePipelineRequest(const VulStaticPipeline& pipe, const VulStaticPipelineRequest& request) {
     const auto& loc = request.location;
-    return "PIPELINE '" + pipe.name + "' REQUEST '" + request.port + "' stage " +
+    return "PIPELINE '" + pipe.name + (request.sample ? "' SAMPLE_AT '" : "' REQUEST '") + request.port + "' stage " +
         std::to_string(request.stage) + " at " + loc.file + ":" + std::to_string(loc.line) + ":" +
         std::to_string(loc.column);
+}
+
+string pipelineSamplePort(const VulStaticPipelineRequest& sample) {
+    return "__vul_pipeline_sample_" + sample.port + "_s" + std::to_string(sample.stage);
 }
 
 bool mutuallyExclusivePipelineRequests(const VulStaticPipelineRequest& first,

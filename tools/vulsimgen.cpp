@@ -191,7 +191,7 @@ int simgenStatic(const SimGenArgs &args) {
         auto mod_instance = bfs_queue.front();
         bfs_queue.pop_front();
         for (const auto& pipe : mod_instance->pipelines)
-            transaction_pipeline |= !pipe.requests.empty();
+            transaction_pipeline |= !pipe.requests.empty() || pipe.flow.has_value();
         for (const auto &child : mod_instance->children) {
             bfs_queue.push_back(child);
         }
@@ -267,7 +267,7 @@ int simgenStatic(const SimGenArgs &args) {
 
     // generate build script
     string projname = main_path.stem().string();
-    string build_cmd = "g++ -std=c++20 -g -O2 main.cpp -I. -o " + projname;
+    string build_cmd = "g++ -std=c++20 -pthread -g -O2 main.cpp -I. -o " + projname;
     std::ofstream build_script((out_path / "build.sh").string());
     if (!build_script.is_open()) {
         throw VulException("Failed to create build script.");
@@ -289,7 +289,7 @@ int simgenStatic(const SimGenArgs &args) {
                   "SCRIPT_DIR=\"$(cd \"$(dirname \"${BASH_SOURCE[0]}\")\" && pwd)\"\n"
                   "cd \"$SCRIPT_DIR\"\n"
                   "echo \"Building " << projname << "\"\n"
-               << "g++ -std=c++20 -g -O2 main.cpp -I. -o " << shellSingleQuote(projname) << "\n"
+               << "g++ -std=c++20 -pthread -g -O2 main.cpp -I. -o " << shellSingleQuote(projname) << "\n"
                << "exec " << shellSingleQuote("./" + projname) << " \"$@\"\n"
                   ")\n"
                   "__vulsimgen_run_dispatch() {\n"
@@ -315,7 +315,7 @@ int simgenStatic(const SimGenArgs &args) {
             std::filesystem::perms::others_exec,
         std::filesystem::perm_options::replace);
 
-    string build_cmd_o3 = "g++ -std=c++20 -O3 main.cpp -I. -o " + projname + "_O3";
+    string build_cmd_o3 = "g++ -std=c++20 -pthread -O3 main.cpp -I. -o " + projname + "_O3";
     std::ofstream build_script_o3((out_path / "release.sh").string());
     if (!build_script_o3.is_open()) {
         throw VulException("Failed to create O3 build script.");
@@ -328,7 +328,7 @@ int simgenStatic(const SimGenArgs &args) {
     build_script_o3.close();
 
     string debug_cmd =
-        "g++ -std=c++20 -g -O1 "
+        "g++ -std=c++20 -pthread -g -O1 "
         "-fsanitize=address,undefined,leak "
         "-fno-omit-frame-pointer "
         "-Wall -Wextra -Wpedantic -Wconversion -Wsign-conversion "

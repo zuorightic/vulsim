@@ -110,7 +110,8 @@ LogicRTLResult appendLogicRTL(
             error.error += "\nPipeline source: " + unit.declaration_loc.file + ":" + std::to_string(unit.declaration_loc.line);
             for (const auto& request : unit.requests) {
                 const auto& location = request.location;
-                error.error += "\nFixed request '" + request.port + "' stage " + std::to_string(request.stage) +
+                const string kind = request.sample ? "Fixed sample" : "Fixed request";
+                error.error += "\n" + kind + " '" + request.port + "' stage " + std::to_string(request.stage) +
                     " at " + location.file + ":" + std::to_string(location.line) + ":" +
                     std::to_string(location.column);
             }
@@ -158,15 +159,21 @@ LogicRTLResult appendLogicRTL(
         for (const auto& call : unit.requests) {
             const auto& location = call.location;
             std::ostringstream report;
-            report << "transaction call=" << call.port << " stage=" << call.stage
-                   << " reserve=" << call.reserve;
+            if (call.sample) {
+                report << "sample register=" << call.port << " stage=" << call.stage;
+            } else {
+                report << "transaction call=" << call.port << " stage=" << call.stage
+                       << " reserve=" << call.reserve;
+            }
             if (call.relative_cycles) report << " relative_cycles=" << *call.relative_cycles;
             report << " at " << location.file << ':'
                    << location.line << ':' << location.column << '\n';
             pipeline_debug.push_back(report.str());
         }
-        for (const auto& [port, stage] : unit.fixed_port_stages)
-            pipeline_debug.push_back("transaction port=" + port + " stage=" + std::to_string(stage + 1) + "\n");
+        for (const auto& [port, stage] : unit.fixed_port_stages) {
+            const string kind = port.starts_with("__vul_pipeline_sample_") ? "sample" : "transaction";
+            pipeline_debug.push_back(kind + " port=" + port + " stage=" + std::to_string(stage + 1) + "\n");
+        }
         pipeline_debug.insert(pipeline_debug.end(), compiled.debug_codelines.begin(), compiled.debug_codelines.end());
     }
     vulDebugNormalize(result.rtl_skeleten_codes, result.rtl_skeleten_debug);

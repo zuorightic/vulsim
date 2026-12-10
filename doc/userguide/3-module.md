@@ -681,11 +681,11 @@ IVALID／OVALID 可同时省略；出现任一声明时，必须各声明且仅�
 
 父项目生成两侧寄存器，RTLZZ 插入 latency−1 级内部寄存器。simgen 通过 latency−1 级值缓冲模拟相同延迟；无 valid 时每周期计算，声明 valid 时只对有效输入计算。
 
-流水线每周期推进。OVALID 为 false 时数据不作保证。simgen 中，IVALID 为 false 时跳过组合函数，队尾无效时不写 OREG，但 valid 每周期正常推进。未写入的 IREG 和 IVALID 保持原值；IVALID 不会自动清零，需要发送单周期脉冲时应在下一周期明确写入 false。
+默认每周期推进。OVALID 为 false 时数据不作保证。simgen 中，IVALID 为 false 时跳过组合函数，队尾无效时不写 OREG。未写入的 IREG 和 IVALID 保持原值。发送单周期有效脉冲时，在下一周期把 IVALID 写为 false。需要限流或暂停的仿真流水线可声明 `FLOW`。
 
 ### 初始化与复位
 
-IREG 遵循声明复位值，IVALID 初始化及复位为 false。OREG 禁止用户复位块。纯计算流水线用整组输入复位值运行组合函数得到 OREG 复位值。带事务流水线复位时清空在途实例、数据和有效位，`OREG` 从零起步。
+IREG 遵循声明复位值，IVALID 初始化及复位为 false。OREG 禁止用户复位块。纯计算且未声明 `FLOW` 的流水线用整组输入复位值运行组合函数得到 OREG 复位值。使用事务、采样或 `FLOW` 的流水线复位时清空在途实例、数据和有效位，`OREG` 从零起步。
 
 ### 固定级事务
 
@@ -715,7 +715,7 @@ PIPELINE(staged, 3, IREG(input_value, uint32_t), IVALID(input_valid),
 
 ### 相对延迟
 
-`AFTER_CYCLES(拍数, 预留比例, 请求调用)` 从当前路径上一次事务完成的拍起算。第一个事务从输入提交边沿起算。纯计算沿事务所在的执行路径继续，因此它本身不推进拍数。输入在 `N` 提交时，依次执行 `AFTER_CYCLES(1, …)` 与 `AFTER_CYCLES(3, …)` 会在 `N+1`、`N+4` 发起请求。后续调用用 `0` 可与上一事务同拍执行，计算出的级号仍须在 `1..latency`。
+`AFTER_CYCLES(拍数, 预留比例, 请求调用)` 从当前路径最近一次事务或采样所在的拍起算。路径上的第一个时序操作从输入提交边沿起算。纯计算在当前拍执行。输入在 `N` 提交时，依次执行 `AFTER_CYCLES(1, …)` 与 `AFTER_CYCLES(3, …)` 会在 `N+1`、`N+4` 发起请求。后续调用用 `0` 可与上一次操作同拍执行，计算出的级号仍须在 `1..latency`。
 
 同一个相对调用点必须能解析到唯一的级。若两个分支都在第 1 级完成事务，汇合后可继续写 `AFTER_CYCLES`。若各路径到达汇合点的拍数不同，可用 `AT_STAGE` 在共同的合法级重新对齐。生成报告记录相对拍数及解析后的固定级。
 
@@ -741,7 +741,9 @@ PIPELINE(staged, 3, IREG(input_value, uint32_t), OREG(output_value, uint32_t)) {
 }
 ```
 
-辅助函数可以直接调用另一个带事务的辅助函数。调用可以独立成句、作为初始化或赋值的完整右侧，或直接作为辅助函数的返回表达式。函数使用显式返回类型、具名参数和唯一函数名。带返回值的函数在每条路径末尾提供返回值。辅助函数里的 `AT_STAGE` 沿用根流水线的级号，`AFTER_CYCLES` 从调用路径实际到达该语句的拍计数。生成器先展开直接调用，再由仿真和 RTL 共用解析出的级约束。
+辅助函数可以直接调用另一个带时序约束的辅助函数。调用可以独立成句、作为初始化或赋值的完整右侧，或直接作为辅助函数的返回表达式。函数使用显式返回类型、具名参数和唯一函数名。返回类型支持值类型与 `void`，返回值的函数在每条路径末尾提供值。辅助函数里的 `AT_STAGE` 沿用根流水线的级号，`AFTER_CYCLES` 从调用路径实际到达该语句的拍计数。
+
+`vulsimgen` 生成子协程，由根任务的调度器唤醒。子协程完成后，父协程在同拍从调用处继续。值参数在进入辅助函数时初始化，引用参数可引用仍由父任务持有的局部对象。复位或取消时，根任务及其挂起的子任务一起销毁。RTL 生成器将直接调用静态展开。带时序约束的辅助函数支持可静态解析的直接调用。
 
 含事务的 `for` 可使用形如 `for (int i = 0; i < COUNT; ++i)` 的计数式。起点、上界和退出前最后一次递增的结果都须在索引类型的取值范围内。每次迭代的索引可用于级号表达式和 `if constexpr` 条件。跨迭代使用的局部量随同一流水线实例保存。交叠实例仍按物理端口检查同拍冲突。含事务的循环体使用顺序执行的结构化语句。
 
@@ -758,3 +760,40 @@ bool accepted = false;
 AT_STAGE(1, 0.2, fetch(address, data), accepted);
 result = accepted ? data : fallback_value;
 ```
+
+### 寄存器采样
+
+`SAMPLE_AT(stage, register_name, target)` 在指定级读取本模块普通、非数组 `REGISTER` 的已提交值，并复制到可写的 `target`。级号沿用 `AT_STAGE` 的范围和顺序规则。若同拍执行了该寄存器的 `setnext`，采样值仍来自本拍 Execute 可见的寄存器状态。要在后级使用早期读取的值，可把它存入局部量。
+
+```cpp
+uint32_t early = 0;
+uint32_t late = 0;
+SAMPLE_AT(1, status, early);
+SAMPLE_AT(3, status, late);
+result = early + late;
+```
+
+写在事务调用内的 `ARG` 表达式在发起拍求值。需要提前取值时，先计算到局部量或用 `SAMPLE_AT` 指定采样拍。RTL 和 AutoPipe 将采样端口固定在声明的级。
+
+### 入口背压、暂停与取消
+
+`FLOW(ready_name, ii, capacity, stall_register, cancel_register)` 是 `vulsimgen` 的流水线属性，要求同时声明 IVALID 和 OVALID。`ii` 为正整数，`capacity` 取 `1..latency`。两个控制项分别使用本模块普通的标量 `bool` 寄存器，或用 `false` 禁用对应控制。
+
+```cpp
+REGISTER(paused, bool);
+REGISTER(flush, bool);
+
+PIPELINE(filtered, 5, IREG(input, uint32_t), IVALID(input_valid),
+         OREG(output, uint32_t), OVALID(output_valid),
+         FLOW(can_accept, 2, 2, paused, flush)) {
+    output = input + 1u;
+}
+```
+
+模块逻辑可调用 `can_accept()`，例如把它通过 `QUERY` 暴露给生产者。它表示下一次 Execute 能否采纳当前已提交的 IREG／IVALID。刚用 `setnext` 写入的输入在 Commit 后才成为这一组待采纳的值。ready 和 IVALID 同时为真时启动实例。生产者可保持被阻塞的输入，也可在 Commit 更新或撤回它。提交端口的争用沿用寄存器写入优先级。一次采纳后，更新或撤回入口可避免在 ready 再次变真时重复启动同一笔输入。
+
+只有推进的拍才计入延迟与 II，协程跟踪也使用推进拍计数。在途上限在本拍接收前检查，末级结果在该拍 Commit 后释放名额。暂停时在途进度保持，OVALID 清零，OREG 保持。取消优先于暂停，并在 Commit 丢弃全部在途任务及待输出结果，重置推进拍和 II 计数。已提交的服务副作用及输入寄存器保留各自的值。解除控制后，仍有效的已提交输入可重新启动。本属性目前用于 C++ 仿真。
+
+### 并行仿真
+
+默认单线程。运行生成的 C++ 仿真时设置 `VUL_SIM_WORKERS=2` 可并行执行无跨子树事务连接的相邻兄弟子树。每组 Execute 完成后才继续后续调度，Commit 在组外顺序执行。使用并行模式时，用户的 C++ 辅助代码需自行同步共享的可变宿主状态。协程生命周期跟踪使用单线程。

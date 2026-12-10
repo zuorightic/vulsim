@@ -16,7 +16,7 @@ using vulstorage::PipelineRequest;
 using vulstorage::PipelineTask;
 using vulstorage::PipelineTaskQueue;
 
-constexpr size_t latency = 3;
+using vulstorage::PipelineTaskMetrics;
 struct FrameStats {
     size_t count = 0;
     size_t live = 0;
@@ -47,6 +47,18 @@ void operator delete(void* memory, size_t) noexcept { ::operator delete(memory);
 
 namespace {
 
+struct Input {
+    uint32_t value = 0;
+    bool valid = false;
+};
+
+struct Event {
+    uint64_t cycle;
+    char kind;
+    uint32_t value;
+    bool operator==(const Event&) const = default;
+};
+
 struct Result {
     uint64_t values = 0;
     uint64_t req1_edges = 0;
@@ -54,61 +66,103 @@ struct Result {
     bool operator==(const Result&) const = default;
 };
 
-[[gnu::noinline]] uint32_t respond(uint32_t input) { return 3u * input + 1u; }
-
-Result ordinary(const std::vector<uint32_t>& inputs) {
+struct Observer {
     Result result;
-    for (uint32_t input : inputs) result.values += respond(input) + 10u;
-    return result;
-}
+    std::vector<Event>* events = nullptr;
 
-Result manual(const std::vector<uint32_t>& inputs) {
-    Result result;
-    std::array<uint32_t, latency> slots{};
-    for (size_t cycle = 0; cycle < inputs.size() + latency - 1; ++cycle) {
-        if (cycle < inputs.size()) {
-            slots[cycle % latency] = respond(inputs[cycle]) + 10u;
-            result.req1_edges += slots[cycle % latency] * uint64_t{cycle};
-        }
-        if (cycle >= latency - 1) {
-            const uint32_t output = slots[(cycle + 1) % latency];
-            result.req2_edges += output * uint64_t{cycle};
-            result.values += output;
-        }
+    void record(uint64_t cycle, char kind, uint32_t value) {
+        if (kind == 'a') result.req1_edges += value * cycle;
+        if (kind == 'b') result.req2_edges += value * cycle;
+        if (kind == 'o') result.values += value;
+        if (events) events->push_back({cycle, kind, value});
     }
+};
+
+[[gnu::noinline]] uint32_t respond(uint32_t input) { return 3u * input + 11u; }
+
+Result ordinary(const std::vector<Input>& inputs) {
+    Result result;
+    for (const auto& input : inputs) if (input.valid) result.values += respond(input.value);
     return result;
 }
 
+template<size_t Latency>
+Result manual(const std::vector<Input>& inputs, std::vector<Event>* events = nullptr) {
+    Observer observer{{}, events};
+    std::array<Input, Latency> slots{};
+    for (size_t cycle = 0; cycle < inputs.size() + Latency - 1; ++cycle) {
+        const auto input = cycle < inputs.size() ? inputs[cycle] : Input{};
+        const size_t head = cycle % Latency;
+        auto& due = slots[(head + 1) % Latency];
+        if (due.valid) observer.record(cycle, 'b', due.value);
+        slots[head] = input.valid ? Input{respond(input.value), true} : Input{};
+        if (input.valid) observer.record(cycle, 'a', slots[head].value);
+        if (due.valid) observer.record(cycle, 'o', due.value);
+    }
+    return observer.result;
+}
+
+template<size_t Latency>
 struct Scope {
-    [[gnu::noinline]] PipelineTask compute(Result& result, uint32_t& output, uint32_t input, uint64_t cycle) {
+    [[gnu::noinline]] PipelineTask compute(Observer& observer, uint32_t& output,
+                                          uint32_t input, uint64_t cycle) {
         uint32_t value = 0;
         co_await PipelineRequest{cycle, "benchmark req1", [&] {
-            value = respond(input) + 10u;
-            result.req1_edges += value * cycle;
+            value = respond(input);
+            observer.record(cycle, 'a', value);
         }};
-        co_await PipelineRequest{cycle + latency - 1, "benchmark req2", [&] {
-            result.req2_edges += value * (cycle + latency - 1);
+        co_await PipelineRequest{cycle + Latency - 1, "benchmark req2", [&] {
+            observer.record(cycle + Latency - 1, 'b', value);
         }};
         output = value;
     }
 };
 
-Result coroutine(const std::vector<uint32_t>& inputs) {
-    Result result;
-    PipelineTaskQueue<Scope, uint32_t, latency> queue("benchmark");
-    for (size_t cycle = 0; cycle < inputs.size() + latency - 1; ++cycle) {
-        queue.execute(cycle < inputs.size(), [&](Scope& scope, uint32_t& output, uint64_t start) {
-            return scope.compute(result, output, inputs[cycle], start);
-        }, [&](const uint32_t* output) {
-            if (output) result.values += *output;
-        });
+template<size_t Latency, bool Measure = false>
+Result coroutine(const std::vector<Input>& inputs, std::vector<Event>* events = nullptr,
+                 PipelineTaskMetrics* metrics = nullptr) {
+    Observer observer{{}, events};
+    PipelineTaskQueue<Scope<Latency>, uint32_t, Latency, Measure> queue("benchmark");
+    for (size_t cycle = 0; cycle < inputs.size() + Latency - 1; ++cycle) {
+        queue.execute(cycle < inputs.size() && inputs[cycle].valid,
+            [&](auto& scope, uint32_t& output, uint64_t start) {
+                return scope.compute(observer, output, inputs[cycle].value, start);
+            }, [&](const uint32_t* output) {
+                if (output) observer.record(cycle, 'o', *output);
+            });
         queue.commit();
     }
-    return result;
+    if constexpr (Measure) *metrics = queue.metrics();
+    return observer.result;
 }
 
 [[gnu::noinline]] PipelineTask oneSuspension(uint64_t& count) {
     co_await PipelineRequest{1, "benchmark suspension", [&] { ++count; }};
+}
+
+PipelineTask joinWakeCycle(uint64_t start, std::vector<uint64_t>& order) {
+    if (start == 0) co_await PipelineRequest{2, "reschedule older task", [] {}};
+    co_await PipelineRequest{5, "common wake cycle", [&] { order.push_back(start); }};
+}
+
+bool checkWakeOrder() {
+    struct Body {};
+    PipelineTaskQueue<Body, unsigned, 16> queue("wake order");
+    std::vector<uint64_t> order;
+    auto run = [&](unsigned cycles) {
+        for (unsigned cycle = 0; cycle < cycles; ++cycle) {
+            queue.execute(cycle < 2, [&](Body&, unsigned&, uint64_t start) {
+                return joinWakeCycle(start, order);
+            }, [](const unsigned*) {});
+            queue.commit();
+        }
+    };
+    // Both tasks are waiting in the same bucket when reset clears it.
+    run(3);
+    if (!order.empty()) return false;
+    queue.reset();
+    run(18);
+    return order == std::vector<uint64_t>{0, 1};
 }
 
 template<class Run>
@@ -120,29 +174,63 @@ double timePerInstance(size_t count, Run&& run) {
 
 } // namespace
 
-int main() {
-    const size_t count = 1'000'000;
-    std::vector<uint32_t> inputs(count);
-    uint32_t state = 31;
-    for (auto& input : inputs) {
-        state = state * 1664525u + 1013904223u;
-        input = state;
-    }
-    Result direct, explicit_state, generated;
-    const double plain_ns = timePerInstance(count, [&] { direct = ordinary(inputs); });
-    const double manual_ns = timePerInstance(count, [&] { explicit_state = manual(inputs); });
-    const double coroutine_ns = timePerInstance(count, [&] { generated = coroutine(inputs); });
-    if (direct.values != generated.values || explicit_state != generated) return 1;
-    std::printf("ns/instance ordinary=%.2f manual=%.2f coroutine=%.2f\n", plain_ns, manual_ns, coroutine_ns);
+template<size_t Latency>
+bool benchmark(size_t count) {
+    for (const unsigned valid_percent : {100u, 50u, 10u, 1u, 0u}) {
+        std::vector<Input> inputs(count);
+        uint32_t data = 31;
+        uint32_t pattern = 0x18758327;
+        for (auto& input : inputs) {
+            data = data * 1664525u + 1013904223u;
+            pattern ^= pattern << 13;
+            pattern ^= pattern >> 17;
+            pattern ^= pattern << 5;
+            input = {data, pattern % 100 < valid_percent};
+        }
+        const size_t cycles = count + Latency - 1;
+        Result direct, explicit_state, generated;
+        const double plain_ns = timePerInstance(cycles, [&] { direct = ordinary(inputs); });
+        const double manual_ns = timePerInstance(cycles, [&] { explicit_state = manual<Latency>(inputs); });
+        const double coroutine_ns = timePerInstance(cycles, [&] { generated = coroutine<Latency>(inputs); });
+        if (direct.values != generated.values || explicit_state != generated) return false;
 
-    const std::vector<uint32_t> sample(inputs.begin(), inputs.begin() + 256);
-    FrameStats frames;
-    tracking = &frames;
-    generated = coroutine(sample);
-    tracking = nullptr;
-    if (frames.live != 0 || frames.count != sample.size() || generated != manual(sample)) return 1;
-    std::printf("frame_bytes=%zu peak_frames=%zu peak_frame_bytes=%zu\n",
-                frames.bytes / frames.count, frames.peak, frames.peak * (frames.bytes / frames.count));
+        const auto accepted = std::count_if(inputs.begin(), inputs.end(), [](const auto& in) { return in.valid; });
+        FrameStats frames;
+        PipelineTaskMetrics metrics;
+        tracking = &frames;
+        generated = coroutine<Latency, true>(inputs, nullptr, &metrics);
+        tracking = nullptr;
+        if (frames.live != 0 || generated != explicit_state) return false;
+        const auto frame_bytes = frames.count ? frames.bytes / frames.count : 0;
+
+        std::vector<Event> expected, actual;
+        expected.reserve(3 * accepted);
+        actual.reserve(3 * accepted);
+        manual<Latency>(inputs, &expected);
+        coroutine<Latency>(inputs, &actual);
+        if (actual != expected) return false;
+        std::printf("%zu,%u,%zu,%lld,%.3f,%.3f,%.3f,%.3f,%llu,%llu,%zu,%zu,%zu,%zu\n",
+                    Latency, valid_percent, cycles, static_cast<long long>(accepted), plain_ns, manual_ns,
+                    coroutine_ns, 1000.0 / coroutine_ns,
+                    static_cast<unsigned long long>(metrics.slots_checked),
+                    static_cast<unsigned long long>(metrics.resumes), frames.count, frames.peak,
+                    frame_bytes, frames.peak * frame_bytes);
+    }
+    return true;
+}
+
+int main() {
+    if (!checkWakeOrder()) {
+        std::fputs("Transaction wake order or reset mismatch\n", stderr);
+        return 1;
+    }
+    const size_t count = 200'000;
+    std::puts("latency,valid_percent,cycles,accepted,ordinary_ns_cycle,manual_ns_cycle,coroutine_ns_cycle,"
+              "coroutine_mcycle_s,slots_checked,task_resumes,coroutine_allocations,peak_frames,frame_bytes,peak_frame_bytes");
+    if (!benchmark<3>(count) || !benchmark<8>(count) || !benchmark<32>(count) || !benchmark<128>(count)) {
+        std::fputs("Transaction benchmark trace mismatch\n", stderr);
+        return 1;
+    }
 
     uint64_t resumed = 0;
     const double create_ns = timePerInstance(count, [&] {

@@ -93,8 +93,9 @@ def select(request_file):
     source_metadata = dict(
         source=str(native_source), source_label=request['source_file'], top=request['top'],
         iv=iv, ov=ov, reset=reset, generated_source_sha256=sha(native_source))
-    if request.get('transactions'):
-        source_metadata.update(fixed_port_stages=request['fixed_port_stages'], transactions=request['transactions'])
+    for key in ('fixed_port_stages', 'transactions', 'samples'):
+        if key in request:
+            source_metadata[key] = request[key]
     write(source_request, dict(version='D-source-metadata-v1', source=source_metadata))
     selection = generate(SimpleNamespace(
         workload=None, source_request=source_request, platform=request['platform'],
@@ -121,9 +122,10 @@ def select(request_file):
         grammar=selection['search_grammar'],
         qualification=selection['qualification'], full_D_ready=selection['full_D_ready'],
         backend_calls=0, R1_R5_enabled=False)
+    for key in ('fixed_port_stages', 'transactions', 'samples'):
+        if key in request:
+            result[key] = request[key]
     if request.get('transactions'):
-        result['transactions'] = request['transactions']
-        result['fixed_port_stages'] = request['fixed_port_stages']
         result['prediction_scope'] = ('PIPELINE kernel and boundary registers; '
                                       'service valid/ARG/RESP paths represented by declared time reserves')
     write(output / 'result.json', result)

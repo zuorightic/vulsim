@@ -36,6 +36,8 @@ struct Source {
 struct Output {
     vector<string> lines;
     VulDebugLocs debug;
+    vector<VulPipelineSubtask> subtasks;
+    vector<size_t> subtask_returns;
 
     void append(const string& text, const VulDebugLoc& loc) {
         size_t start = 0;
@@ -57,7 +59,7 @@ struct Output {
 };
 
 bool hasAnnotation(const string& code) {
-    static const std::regex annotation(R"(\b(?:AT_STAGE|AFTER_CYCLES)\s*\()");
+    static const std::regex annotation(R"(\b(?:AT_STAGE|AFTER_CYCLES|SAMPLE_AT)\s*\()");
     return std::regex_search(code, annotation);
 }
 
@@ -190,7 +192,8 @@ public:
                 emitCallOrReturn(source, position, finish, result, return_target, final_statement);
                 returns = return_target && keywordAt(text, position, "return");
             } else if (unrolled && (keywordAt(text, position, "AT_STAGE") ||
-                                    keywordAt(text, position, "AFTER_CYCLES"))) {
+                                    keywordAt(text, position, "AFTER_CYCLES") ||
+                                    keywordAt(text, position, "SAMPLE_AT"))) {
                 emitAnnotation(source, position, finish, config, result);
             } else {
                 result.copy(source, position, finish);
@@ -314,7 +317,10 @@ private:
             const string value = stringop::trim(statement.substr(6, statement.size() - 7));
             if (target->empty() != value.empty())
                 throw VulException("Timed HELPER return must match its declared return type");
-            if (!value.empty()) result.append(prefix + value + ";", location);
+            if (!value.empty()) {
+                result.subtask_returns.push_back(result.lines.size());
+                result.append(prefix + value + ";", location);
+            }
             return;
         }
         const auto open = source.masked.find('(', position + start);
@@ -333,9 +339,13 @@ private:
             throw VulException("Wrong number of arguments to timed HELPER '" + callee->name + "'");
         if (std::find(stack.begin(), stack.end(), callee->name) != stack.end())
             throw VulException("Recursive timed HELPER call to '" + callee->name + "'");
+        if (callee->type.find('&') != string::npos)
+            throw VulException("Timed HELPER '" + callee->name + "' must return a value or void");
         const string name = "__vul_pipeline_call_" + std::to_string(serial++);
         const string value = callee->type == "void" ? "" : name + "_result";
+        const size_t declaration_line = result.lines.size();
         if (!value.empty()) result.append(callee->type + " " + value + ";", location);
+        const size_t opening_line = result.lines.size();
         result.append("{", location);
         static const std::regex parameter(R"((.+?)\b([A-Za-z_]\w*)\s*)");
         vector<string> bindings;
@@ -354,8 +364,12 @@ private:
         if (!emit(helpers, callee->body, callee->end - 1, module_config, result, &value, true) && !value.empty())
             throw VulException("Timed HELPER '" + callee->name + "' must return a value on every path");
         stack.pop_back();
+        result.subtasks.push_back({declaration_line, opening_line, result.lines.size(), name, callee->type, value});
         result.append("}", location);
-        if (!prefix.empty()) result.append(prefix + value + ";", location);
+        if (!prefix.empty()) {
+            if (returning) result.subtask_returns.push_back(result.lines.size());
+            result.append(prefix + value + ";", location);
+        }
     }
 };
 
@@ -399,6 +413,8 @@ vector<VulTempPipeline> expandPipelineControl(InstantiationContext& ctx) {
         expansion.emit(source, 0, source.code.size(), ctx.local_config_lib, expanded);
         pipeline.codelines = std::move(expanded.lines);
         pipeline.codelines_debug = std::move(expanded.debug);
+        pipeline.subtasks = std::move(expanded.subtasks);
+        pipeline.subtask_returns = std::move(expanded.subtask_returns);
     }
     return pipelines;
 }

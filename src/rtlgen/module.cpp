@@ -31,6 +31,28 @@ void emitPipelineRequests(RTLGenContext& ctx, PipelineRTLUnit& unit,
     std::set<string> ports;
     std::set<int> live_stages;
     for (const auto& call : pipe.requests) {
+        if (call.sample) {
+            const auto sample_port = pipelineSamplePort(call);
+            if (!unit.fixed_port_stages.emplace(sample_port, call.stage - 1).second) continue;
+            const auto reg = std::find_if(ctx.module.registers.begin(), ctx.module.registers.end(),
+                [&](const auto& reg) { return reg.name == call.port; });
+            uint32_t width = 0;
+            vector<FlatField> fields;
+            flatten_type_signature(reg->signature, ctx.local_bundlelib, "value", width, fields);
+            unit.source.push_back("#pragma input_port " + sample_port + "\n");
+            unit.source.push_back("Int<" + std::to_string(width) + "> " + sample_port + ";\n");
+            unit.bindings.emplace_back(sample_port, call.port);
+            const auto type = reg->signature.toString();
+            unit.source.push_back(type + " " + sample_port + "_read() {\n" + type + " value{};\n");
+            for (const auto& field : fields) {
+                const auto access = flatFieldValueExpr("value", field.name);
+                const auto bits = uintExtractExpr(sample_port, field.offset + field.width - 1, field.offset);
+                unit.source.push_back(access + " = " +
+                    apiinline::unpackFlatFieldValueExpr(access, bits, field) + ";\n");
+            }
+            unit.source.push_back("return value;\n}\n");
+            continue;
+        }
         if (!ports.insert(call.port).second) continue;
         const auto& request = ctx.module.requests.at(call.port);
         auto add_port = [&](const string& wire, const string& type, bool input) {
@@ -306,6 +328,8 @@ RTLGenResult genModuleRTL(
     }
 
     for (const auto &pipe : module.pipelines) {
+        if (pipe.flow)
+            throw VulException("PIPELINE FLOW is available in vulsimgen. RTL generation requires fixed pipeline advance: " + pipe.name);
         PipelineRTLUnit unit;
         unit.name = pipe.name;
         unit.declaration_loc = pipe.declaration_loc;
@@ -400,6 +424,7 @@ RTLGenResult genModuleRTL(
         source.push_back(signature + ") {\n");
         const auto computation = pipe.requests.empty() ? pipe.codelines :
             rewritePipelineRequests(pipe, [](const auto& call) {
+                if (call.sample) return pipelineSamplePort(call) + "_read();";
                 string code = "__vul_request_" + call.port + "(";
                 for (size_t i = 0; i < call.arguments.size(); ++i) {
                     if (i != 0) code += ", ";

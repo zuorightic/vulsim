@@ -57,7 +57,7 @@ void _procRequests(RTLGenContext &ctx) {
         const bool driven_by_pipeline = std::any_of(ctx.module.pipelines.begin(), ctx.module.pipelines.end(),
             [&](const auto& pipe) {
                 return std::any_of(pipe.requests.begin(), pipe.requests.end(),
-                    [&](const auto& call) { return call.port == req_name; });
+                    [&](const auto& call) { return !call.sample && call.port == req_name; });
             });
         if (connected_from_child_request && driven_by_pipeline)
             throw VulException("REQUEST '" + req_name + "' is driven by both a PIPELINE and a child request");

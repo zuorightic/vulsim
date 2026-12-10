@@ -136,7 +136,15 @@ RTLzzLogicRTLResult generateAutoPipeline(
             llvm::json::Object port_stages;
             for (const auto& [port, stage] : unit.fixed_port_stages) port_stages[port] = stage;
             llvm::json::Array transactions;
+            llvm::json::Array samples;
             for (const auto& call : unit.requests) {
+                const auto location = call.location.file + ":" + std::to_string(call.location.line) + ":" +
+                                      std::to_string(call.location.column);
+                if (call.sample) {
+                    samples.push_back(llvm::json::Object{{"register", call.port}, {"stage", call.stage},
+                                                        {"port", pipelineSamplePort(call)}, {"location", location}});
+                    continue;
+                }
                 llvm::json::Array branches;
                 for (auto branch : call.branches) branches.push_back(branch);
                 llvm::json::Object transaction{
@@ -144,14 +152,14 @@ RTLzzLogicRTLResult generateAutoPipeline(
                     {"valid_port", "__vul_transaction___vul_transaction_valid_" + call.port},
                     {"stage", call.stage}, {"reserve_ratio", call.reserve},
                     {"branches", std::move(branches)},
-                    {"location", call.location.file + ":" + std::to_string(call.location.line) + ":" +
-                                 std::to_string(call.location.column)}
+                    {"location", location}
                 };
                 if (call.relative_cycles) transaction["relative_cycles"] = *call.relative_cycles;
                 transactions.push_back(std::move(transaction));
             }
             request["fixed_port_stages"] = std::move(port_stages);
             request["transactions"] = std::move(transactions);
+            if (!samples.empty()) request["samples"] = std::move(samples);
         }
         const auto request_path = output / "request.json";
         {

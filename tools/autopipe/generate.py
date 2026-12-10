@@ -130,8 +130,9 @@ class Generation:
             owners = rebind_owners(owners, self.args.platform)
             for region in owners['G_regions']:
                 region['query'].update(target_platform=self.args.platform, profile_sha256=owners['profile_sha256'])
-        if self.transactions:
+        if self.fixed_port_stages:
             state['fixed_port_stages'] = self.fixed_port_stages
+        if self.transactions:
             owners['transaction_reserve_ps'] = self.transaction_reserve_ps
         return Graph(read(row['graph'])), dict(placement=row['placement']), state, owners
 
