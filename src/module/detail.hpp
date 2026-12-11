@@ -41,7 +41,9 @@ vector<VulTempPipeline> expandPipelineControl(InstantiationContext& ctx);
 string joinCode(const vector<string> &lines);
 vector<std::pair<size_t, string>> transactionCallIndices(string text, const string &name,
                                                         bool unqualified_only = false);
-string activeConstexprCode(string text, const VulStaticConfigLib &config);
+enum class ConstexprForm { ActiveStatements, FoldedConditions };
+string resolveConstexprCode(string text, const VulStaticConfigLib &config,
+                            ConstexprForm form = ConstexprForm::ActiveStatements);
 size_t balancedEnd(const string& text, size_t start, char open, char close);
 bool keywordAt(const string& text, size_t position, const string& keyword);
 size_t statementEnd(const string& text, size_t position);

@@ -220,10 +220,13 @@ SIMULATION() {
             std::fprintf(stderr, "Flow mismatch at edge %u (advancing beat %u)\\n", edge, beat);
             std::abort();
         }
+        return got;
     };
     const auto step = [&](uint32_t a, uint32_t b, bool clear, bool next_stall, bool next_cancel) {
         drive(a, b, clear, next_stall, next_cancel);
-        check(); // Execute still sees the old committed offer and controls.
+        const auto before = check(); // Execute still sees the old committed offer and controls.
+        const uint32_t offer = input;
+        const bool paused = stall, flushed = cancel;
         expected.flow.valid = false;
         if (cancel) {
             killed += jobs.size();
@@ -263,7 +266,11 @@ SIMULATION() {
         cancel = next_cancel;
         ++edge;
         sim_nextcycle();
-        check();
+        const auto after = check();
+        std::printf("FLOW_TRACE %u,%u,%d,%d,%d,%d,%u,%d,%u,%d,%u\\n", edge, offer, paused, flushed,
+                    before.flow.ready, before.begin_count != after.begin_count, after.begun,
+                    before.finish_count != after.finish_count, after.finished,
+                    after.flow.valid, after.flow.output);
     };
 
     sim_reset();
@@ -276,7 +283,7 @@ SIMULATION() {
     step(0, 0, false, true, false);    // Hold 77 over two stalls.
     step(0, 0, false, false, false);
     step(0, 0, false, false, false);   // Publish 11 and free a slot.
-    step(0, 0, true, false, true);     // Admit 77 and finish 33.
+    step(0, 0, true, true, true);      // Admit 77 and finish 33. Set stall and cancel together.
     step(0, 0, false, true, false);   // Cancel both, preserving finished 33's side effect.
     step(55, 0, false, false, false);
     step(0, 0, true, false, false);   // Admit 55 after cancellation and stall.
@@ -289,10 +296,13 @@ SIMULATION() {
     beat = next_issue = 0;
     check();
     step(88, 0, false, false, false);
-    step(0, 0, true, false, false);
+    step(0, 0, false, false, false);   // Keep the committed offer through the next ready beat.
+    step(0, 0, false, false, false);
+    step(0, 0, true, false, false);    // Admit the held 88 a second time, then withdraw it.
     for (int i = 0; i < 6; ++i) step(0, 0, false, false, false);
     if (!blocked_by_ii || !blocked_by_capacity || killed != 2 || !saw_priority_winner ||
-        !saw_held_offer || !saw_cancel_after_side_effect || expected.flow.output != 271u) {
+        !saw_held_offer || !saw_cancel_after_side_effect || expected.flow.output != 271u ||
+        expected.begin_count != 2 || expected.finish_count != 2) {
         std::fprintf(stderr, "Flow coverage: II=%u capacity=%u killed=%u winner=%d "
                      "held=%d side_effect=%d output=%u\\n", blocked_by_ii, blocked_by_capacity,
                      killed, saw_priority_winner, saw_held_offer, saw_cancel_after_side_effect,
@@ -347,6 +357,10 @@ with tempfile.TemporaryDirectory(prefix="vul-pipeline-flow-") as tmp:
     assert sum("pipe.flow cancel " in line for line in verbose.splitlines()) == 2, verbose
     pooled = run([pooled_simulation(output)], env={**os.environ, "VUL_PIPELINE_TASK_TRACE": "1"})
     assert pooled == verbose
+    if os.environ.get("VUL_FLOW_TRACE_CSV"):
+        rows = [line.removeprefix("FLOW_TRACE ") for line in verbose.splitlines() if line.startswith("FLOW_TRACE ")]
+        Path(os.environ["VUL_FLOW_TRACE_CSV"]).write_text(
+            "edge,offer,stall,cancel,ready,begin,begin_arg,finish,finish_arg,ov,output\n" + "\n".join(rows) + "\n")
     run([ROOT / "build/vulrtlgen", "-m", main, "-o", base / "rtl"],
         error="PIPELINE FLOW is available in vulsimgen")
     for replacement, diagnostic in [

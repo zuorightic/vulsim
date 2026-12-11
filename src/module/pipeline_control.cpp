@@ -5,6 +5,7 @@
 
 #include <limits>
 #include <regex>
+#include <string_view>
 
 namespace vulmodule::detail {
 namespace {
@@ -49,11 +50,19 @@ struct Output {
         }
     }
 
-    void copy(const Source& source, size_t begin, size_t end) {
-        while (begin < end) {
-            const auto newline = std::min(source.code.find('\n', begin), end);
-            append(source.code.substr(begin, newline - begin), source.location(begin));
-            begin = newline + 1;
+    void copy(const Source& source, size_t begin, size_t end, const VulStaticConfigLib* iteration = nullptr) {
+        // Ordinary code can also test the unrolled index, even inside an untimed inner loop.
+        auto fragment = std::string_view(source.code).substr(begin, end - begin);
+        string folded;
+        if (iteration && fragment.find("constexpr") != string::npos) {
+            folded = resolveConstexprCode(string(fragment), *iteration, ConstexprForm::FoldedConditions);
+            fragment = folded;
+        }
+        for (size_t offset = 0; offset < fragment.size();) {
+            const auto newline = fragment.find('\n', offset);
+            append(string(fragment.substr(offset, newline - offset)), source.location(begin + offset));
+            if (newline == string::npos) break;
+            offset = newline + 1;
         }
     }
 };
@@ -196,7 +205,7 @@ public:
                                     keywordAt(text, position, "SAMPLE_AT"))) {
                 emitAnnotation(source, position, finish, config, result);
             } else {
-                result.copy(source, position, finish);
+                result.copy(source, position, finish, unrolled ? &config : nullptr);
             }
             position = finish;
         }

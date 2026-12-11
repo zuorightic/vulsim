@@ -1,0 +1,32 @@
+SERVICE(push, ARG(Operands) value, ARG(bool) valid);
+QUERY(observe, Observation);
+CHILD_INSTANCE(Mixed, pipe);
+USE_CHILD_SERVICE(pipe, push, push_pipe, ARG(Operands) value, ARG(bool) valid);
+USE_CHILD_QUERY(pipe, result, pipe_result, PipelineState);
+CONNECT_CR_S(pipe, seed, seed_service);
+CONNECT_CR_S(pipe, mix, mix_service);
+CONNECT_CR_S(pipe, fold, fold_service);
+REGISTER(seed_event, Call);
+REGISTER(mix_event, Call);
+REGISTER(fold_event, Call);
+
+SERVICE(seed_service, ARG(uint64_t) word, RESP(uint64_t) key) {
+    key = word ^ 0xa531b4cb2e076d19ull;
+    seed_event.setnext(Call{seed_event.get().count + 1u, word, key});
+}
+
+SERVICE(mix_service, ARG(uint64_t) acc, RESP(uint64_t) mixed) {
+    mixed = ((acc << 5) | (acc >> 59)) ^ 0xa623dd7241095e3dull;
+    mix_event.setnext(Call{mix_event.get().count + 1u, acc, mixed});
+}
+
+SERVICE(fold_service, ARG(uint64_t) acc, RESP(uint64_t) folded) {
+    folded = acc ^ (acc >> 32);
+    fold_event.setnext(Call{fold_event.get().count + 1u, acc, folded});
+}
+
+SERVICE(push, ARG(Operands) value, ARG(bool) valid) { push_pipe(value, valid); }
+
+QUERY(observe, Observation) {
+    return Observation{pipe_result(), seed_event.get(), mix_event.get(), fold_event.get()};
+}

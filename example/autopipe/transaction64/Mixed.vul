@@ -1,0 +1,33 @@
+CONFIG(DEPTH, 6);
+CONFIG(MIX_STAGE, 4);
+
+SERVICE(push, ARG(Operands) value, ARG(bool) valid);
+REQUEST(seed, ARG(uint64_t) word, RESP(uint64_t) key);
+REQUEST(mix, ARG(uint64_t) acc, RESP(uint64_t) mixed);
+REQUEST(fold, ARG(uint64_t) acc, RESP(uint64_t) folded);
+QUERY(result, PipelineState);
+
+PIPELINE(staged, DEPTH, IREG(input_value, Operands), IVALID(input_valid),
+         OREG(output_value, uint64_t), OVALID(output_valid)) {
+    uint64_t key = 0;
+    AT_STAGE(1, 0.20, seed(input_value.rhs, key));
+    const Int<128> product = Int<64>(key) * Int<64>(input_value.lhs);
+    const uint64_t low = uint64_t(product.at<63, 0>());
+    const uint64_t high = uint64_t(product.at<127, 64>());
+    const uint64_t acc = low + (input_value.lhs << 7);
+    uint64_t mixed = 0;
+    if ((input_value.lhs & 1u) != 0u) AT_STAGE(MIX_STAGE, 0.12, mix(acc, mixed));
+    else AT_STAGE(MIX_STAGE, 0.24, mix(acc ^ 0x5555555555555555ull, mixed));
+    uint64_t folded = 0;
+    AFTER_CYCLES(0, 0.15, fold(mixed ^ (input_value.rhs >> 3), folded));
+    output_value = (folded + high) - input_value.lhs;
+}
+
+SERVICE(push, ARG(Operands) value, ARG(bool) valid) {
+    input_value.setnext(value);
+    input_valid.setnext(valid);
+}
+
+QUERY(result, PipelineState) {
+    return PipelineState{output_valid.get(), output_value.get()};
+}

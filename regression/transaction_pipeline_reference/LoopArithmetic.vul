@@ -1,0 +1,28 @@
+SERVICE(push, ARG(uint32_t) value, ARG(bool) valid);
+REQUEST(req1, ARG(uint32_t) value, RESP(uint32_t) response);
+REQUEST(req2, ARG(uint32_t) value);
+QUERY(result, PipelineState);
+
+PIPELINE(staged, 3, IREG(input_value, uint32_t), IVALID(input_valid),
+         OREG(output_value, uint32_t), OVALID(output_valid)) {
+    uint32_t a = 0;
+    uint32_t b = 0;
+    for (int i = 0; i < 2; ++i) {
+        if constexpr (i == 0) AT_STAGE(1, 0.2, req1(input_value, a));
+        if constexpr (i == 0) b = a + 7u;
+        for (int j = 0; j < 1; ++j) {
+            if constexpr (i == 1) b += 3u;
+        }
+        if constexpr (i == 1) AT_STAGE(3, 0.2, req2(b));
+    }
+    output_value = b;
+}
+
+SERVICE(push, ARG(uint32_t) value, ARG(bool) valid) {
+    input_value.setnext(value);
+    input_valid.setnext(valid);
+}
+
+QUERY(result, PipelineState) {
+    return PipelineState{output_valid.get(), output_value.get()};
+}

@@ -1,0 +1,81 @@
+#include <bit>
+#include <cinttypes>
+#include <cstdio>
+#include <cstdlib>
+#include <vector>
+#include <run.hpp>
+
+TOP("Top.vul");
+PROJECT(".");
+REQUEST(push, ARG(Operands) value, ARG(bool) valid);
+QUERY(observe, Observation);
+
+SIMULATION() {
+    constexpr unsigned latency = 6, middle = 4;
+    struct Input { Operands data; bool valid; };
+    struct Reference { uint64_t key, arg, mixed, next_arg, folded, result; };
+    const auto reference = [](Operands in) {
+        const uint64_t key = in.rhs ^ UINT64_C(0xa531b4cb2e076d19);
+        const __uint128_t product = __uint128_t(in.lhs) * key;
+        const uint64_t arg = (uint64_t(product) + in.lhs * 128) ^
+                             ((in.lhs % 2) ? 0 : UINT64_C(0x5555555555555555));
+        const uint64_t mixed = std::rotl(arg, 5) ^ UINT64_C(0xa623dd7241095e3d);
+        const uint64_t next_arg = mixed ^ (in.rhs / 8);
+        const uint64_t folded = next_arg ^ (next_arg >> 32);
+        return Reference{key, arg, mixed, next_arg, folded,
+                         folded + uint64_t(product >> 64) - in.lhs};
+    };
+    std::vector<Input> history;
+    const auto prior = [&](unsigned delay) {
+        return history.size() > delay ? history[history.size() - 1 - delay] : Input{};
+    };
+    Observation expected{};
+    const auto equal = [](Call a, Call b) {
+        return a.count == b.count && a.arg == b.arg && a.resp == b.resp;
+    };
+    const auto sample = [&](unsigned edge, bool reset, Input in) {
+        const auto got = observe();
+        if (!equal(got.seed, expected.seed) || !equal(got.mix, expected.mix) ||
+            !equal(got.fold, expected.fold) || got.output.valid != expected.output.valid ||
+            ((reset || got.output.valid) && got.output.value != expected.output.value)) {
+            std::fprintf(stderr, "Mismatch L%u edge %u reset=%d\n", latency, edge, reset);
+            std::exit(1);
+        }
+        std::printf("TRACE %s,%u,%d,%016" PRIx64 ",%016" PRIx64, reset ? "reset" : "edge",
+                    edge, in.valid, in.data.lhs, in.data.rhs);
+        for (Call c : {got.seed, got.mix, got.fold})
+            std::printf(",%u,%016" PRIx64 ",%016" PRIx64, c.count, c.arg, c.resp);
+        std::printf(",%d,%016" PRIx64 "\n", got.output.valid, got.output.valid ? got.output.value : uint64_t(0));
+    };
+    uint64_t a = UINT64_C(0xb74062254cb92d13), b = UINT64_C(0x6d98c183e6301fa9);
+    std::puts("TRACE event,edge,iv,lhs,rhs,seed_count,seed_arg,seed_resp,mix_count,mix_arg,mix_resp,fold_count,fold_arg,fold_resp,ov,output");
+    for (unsigned edge = 0; edge < 96; ++edge) {
+        if (edge == 0 || edge == 48) {
+            sim_reset();
+            history.clear();
+            expected = {};
+            sample(edge, true, {});
+        }
+        a = a * UINT64_C(6364136223846793005) + 1;
+        b ^= b << 13; b ^= b >> 7; b ^= b << 17;
+        Input in{{a, b}, edge < 80 && (edge < 18 || edge % 7 != 3)};
+        // Effective multiplier inputs include (2^64-1)^2 and 2^63 * 2^63.
+        if (edge == 0) in.data = {UINT64_MAX, UINT64_MAX ^ UINT64_C(0xa531b4cb2e076d19)};
+        if (edge == 1) in.data = {UINT64_C(1) << 63, (UINT64_C(1) << 63) ^ UINT64_C(0xa531b4cb2e076d19)};
+        if (edge == 48) in.data = {0, 0};
+        push(in.data, in.valid);
+        history.push_back(in);
+        const auto first = prior(1), branch = prior(middle), out = prior(latency);
+        if (first.valid)
+            expected.seed = Call{expected.seed.count + 1, first.data.rhs, reference(first.data).key};
+        if (branch.valid) {
+            const auto ref = reference(branch.data);
+            expected.mix = Call{expected.mix.count + 1, ref.arg, ref.mixed};
+            expected.fold = Call{expected.fold.count + 1, ref.next_arg, ref.folded};
+        }
+        expected.output = PipelineState{out.valid, reference(out.data).result};
+        sim_nextcycle();
+        sample(edge, false, in);
+    }
+    std::puts("WIDE64 PASS");
+}

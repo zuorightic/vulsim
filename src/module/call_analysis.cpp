@@ -54,13 +54,13 @@ void detectRequestCallInLogicBlocks(VulStaticModuleInstance &module_instance) {
                 [&](const auto& entry) {
                     return !vulmodule::detail::transactionCallIndices(source, entry.first, true).empty();
                 })) continue;
-        auto text = vulmodule::detail::activeConstexprCode(
+        auto text = vulmodule::detail::resolveConstexprCode(
             source, module_instance.connection_config);
         const size_t annotated_sites = pipe.requests.size();
         vulmodule::detail::classifyPipelineRequests(pipe, source, text, line_starts);
         if (pipe.requests.size() < annotated_sites) {
             line_starts.clear();
-            text = vulmodule::detail::activeConstexprCode(
+            text = vulmodule::detail::resolveConstexprCode(
                 vulmodule::detail::pipelineRequestCode(pipe, line_starts), module_instance.connection_config);
         }
         for (const auto& entry : valid_function_names) {
@@ -412,7 +412,7 @@ void classifyPipelineRequests(VulStaticPipeline& pipe, const string& source, con
     if (direct_calls) resolvePipelineStages(pipe, positions, conditions, exits, true);
 }
 
-string activeConstexprCode(string text, const VulStaticConfigLib &config) {
+string resolveConstexprCode(string text, const VulStaticConfigLib &config, ConstexprForm form) {
     const std::regex pattern(R"(\bif\s+constexpr\s*\()");
     const string searchable = cppparse::maskCppLiterals(text);
     std::smatch match;
@@ -436,11 +436,16 @@ string activeConstexprCode(string text, const VulStaticConfigLib &config) {
         size_t selected = enabled ? body : other;
         size_t selected_end = enabled ? body_end : end;
         if (selected < selected_end && text[selected] == '{') { ++selected; --selected_end; }
-        string chosen = activeConstexprCode(text.substr(selected, selected_end - selected), config);
-        string replacement = text.substr(begin, end - begin);
-        for (auto &c : replacement) if (c != '\n') c = ' ';
-        replacement.replace(selected - begin, chosen.size(), chosen);
-        text.replace(begin, end - begin, replacement);
+        string chosen = resolveConstexprCode(text.substr(selected, selected_end - selected), config, form);
+        if (form == ConstexprForm::FoldedConditions) {
+            // Emit valid C++ with the original scopes, dangling-else binding and source coordinates.
+            const auto literal = text.find_first_not_of(" \t\r\n", paren + 1);
+            for (size_t i = paren + 1; i < endparen; ++i) if (text[i] != '\n') text[i] = ' ';
+            text[literal] = enabled ? '1' : '0';
+        } else {
+            for (size_t i = begin; i < end; ++i) if (text[i] != '\n') text[i] = ' ';
+        }
+        text.replace(selected, chosen.size(), chosen);
         search = end;
     }
     return text;

@@ -13,6 +13,8 @@
 | `fixed_op_width_v1.json`、`workloads.json` | B/C 的静态权重和登记的结构搜索语法 |
 | `manifest.json` | 模型名称、资源 SHA-256、替换范围及精度资格 |
 
-每个 G 的归约项、下游引脚接线和捕获寄存器来自当前候选的编译图、流水位置和状态记录。发布候选可在编译时直接为支持范围内的新形状求值。S 两项直接面积使用整机请求周期，小算子和 G 在 D 搜索中使用局部等效周期。诊断资格、完整 D 的家族覆盖和已知反例见[模型说明](../../../doc/mission/models.md)。
+Nangate45 的 `package.json` 以相对路径引用同目录的四个资源，并逐一校验 SHA-256。校准记录的 `audit[].sha256` 标识原始测量样本。生成 RTL 所需的系数和时序参数已写入发布资源，使用者只需检出仓库及 RTLzz 子模块。
 
-在仓库根目录运行 `python3 -B -m tools.autopipe check-models` 核对资源。构建收据、候选池及 D 评分记录绑定模型清单。升级模型后按新清单执行构建和回归。[生成与测试](../../../doc/autopipe.md) · [实现说明](../../../doc/mission/implementation.md)
+每个 G 的归约项、下游引脚接线和捕获寄存器来自当前候选的编译图、流水位置和状态记录。发布候选可在编译时直接为支持范围内的新形状求值。S 两项直接面积使用整机请求周期，小算子和 G 在 D 搜索中使用局部等效周期。发布清单的 `qualification` 和 `full_D_ready` 字段记录当前模型的诊断资格，`replaced_per_platform` 列出本版覆盖的响应。[模型清单](manifest.json)
+
+在仓库根目录运行 `python3 -B -m tools.autopipe check-models` 核对资源。构建收据、候选池及 D 评分记录绑定模型清单。升级模型后按新清单执行构建和回归。[生成与测试](../../../doc/userguide/10-autopipe.md)

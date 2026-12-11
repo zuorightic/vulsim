@@ -2,6 +2,7 @@
 from pathlib import Path
 import shutil
 import subprocess
+from tempfile import TemporaryDirectory
 
 from .resources import ROOT, MODELS, read, write, sha, verify_models
 
@@ -23,15 +24,19 @@ def native_root(build):
     root = Path(build) / 'native-root'
     root.mkdir(parents=True, exist_ok=True)
     headers = root / 'vullib'
-    if headers.is_symlink() and headers.resolve() != (ROOT / 'vullib').resolve():
-        headers.unlink()
-    if not headers.exists():
-        headers.symlink_to(ROOT / 'vullib', target_is_directory=True)
     config = root / 'experiments/arithmetic_dse/configs'
     (config / 'platforms').mkdir(parents=True, exist_ok=True)
-    for source, destination in [(MODELS / 'profiles/asap7.json', config / 'platforms/asap7.json'),
-                                (MODELS / 'fixed_op_width_v1.json', config / 'fixed_op_width_v1.json')]:
-        shutil.copyfile(source, destination)
+    # Other generator processes may already be reading these paths.
+    with TemporaryDirectory(dir=root) as temporary:
+        stage = Path(temporary)
+        if not headers.exists() or (headers.is_symlink() and headers.resolve() != (ROOT / 'vullib').resolve()):
+            (stage / 'vullib').symlink_to(ROOT / 'vullib', target_is_directory=True)
+            (stage / 'vullib').replace(headers)
+        for source, destination in [(MODELS / 'profiles/asap7.json', config / 'platforms/asap7.json'),
+                                    (MODELS / 'fixed_op_width_v1.json', config / 'fixed_op_width_v1.json')]:
+            staged = stage / destination.name
+            shutil.copyfile(source, staged)
+            staged.replace(destination)
     return root
 
 

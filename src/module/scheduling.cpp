@@ -91,7 +91,7 @@ void setupUpdateSequence(shared_ptr<VulStaticModuleInstance> &top) {
         config["IDX"] = slot;
         vector<ConfigRealValue> service_shape;
         if (source & 0xFFFFFFFF) service_shape = inst->services.at(service_nodes.at(source).port).port_dims;
-        const string text = activeConstexprCode(lowerPortIndexDims(joinCode(lines), service_shape, config), config);
+        const string text = resolveConstexprCode(lowerPortIndexDims(joinCode(lines), service_shape, config), config);
         vector<string> names;
         for (const auto &[name, _] : inst->requests) names.push_back(name);
         for (const auto &use : inst->child_service_uses)

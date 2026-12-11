@@ -1,4 +1,4 @@
-"""Shared finite structural grammar for the Python and VUL entry points."""
+"""Finite structural grammar for VUL AutoPipe candidates."""
 import hashlib
 import itertools
 import json
@@ -17,10 +17,6 @@ def widths(text, default, maximum=4096):
     if not result or len(result) != len(set(result)) or any(v < 0 or v > maximum for v in result):
         raise ValueError(f'width grammar must contain distinct integers in 0..{maximum}')
     return result
-
-
-def available_profiles():
-    return ['generic', *(c['id'] for c in json.loads(CATALOG.read_text())['cases'])]
 
 
 def resolve(workload=None, profile=None, mul_block_widths=None, add_limb_widths=None, method='D'):

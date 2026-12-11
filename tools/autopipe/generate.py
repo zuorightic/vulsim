@@ -151,7 +151,7 @@ class Generation:
         def add(row):
             if row['rtl_sha256'] not in seen:
                 if len(candidates) >= self.args.candidate_limit:
-                    raise ValueError('candidate limit reached; increase --candidate-limit; partial pool retained')
+                    raise ValueError('candidate limit reached; use fewer --mul-block-widths or --add-limb-widths')
                 seen.add(row['rtl_sha256'])
                 candidates.append(row)
 

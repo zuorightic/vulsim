@@ -44,6 +44,7 @@ VULIDE、自动化测试、IP核库、更多示例项目等正在规划中。
 - [7. VulCPP 通用队列组件 QUEUE](./doc/userguide/7-queue.md)
 - [8. VulCPP 阵列化子实例](./doc/userguide/8-arrayization.md)
 - [9. VulCPP 波形追踪与调试](./doc/userguide/9-debugging.md)
+- [10. VulCPP 算术拆分与自动流水线化](./doc/userguide/10-autopipe.md)
 
 介绍PPT：[Vul（泺源）项目介绍与工作整理](./doc/LuoYuan20260708-FULL.pdf)
 
@@ -205,10 +206,10 @@ cd rtlout
 ```bash
 git submodule update --init --recursive
 cmake -S . -B build
-cmake --build build --target vulrtlgen -j4
+cmake --build build --target vulsimgen vulrtlgen -j4
 
-# 检查两个后端模型的资源完整性及加载情况
-python3 -B -m tools.autopipe check-models
+# 查看自动流水线的工艺、周期和拆分参数
+./build/vulrtlgen --help
 ```
 
 首次启用自动模式时，工具会自动编译候选生成所需的 RTLzz 程序，并保存在 `build/autopipe/` 中；后续调用会校验并复用该构建。请保留仓库中的 `rtlzz/`、`vullib/` 和 `tools/autopipe/`。功能仿真还需要 Verilator、C++ 编译器和 make。
@@ -252,14 +253,14 @@ PIPELINE(mac, MAC_LATENCY,
 
 需要其他级数时，修改对应的 `CONFIG` 常量或 `PIPELINE` 第二个参数，然后重新生成。`vulrtlgen` 自动模式支持 L=1～256，命令行中的请求周期只影响计价与选择。L 包含输出捕获级；输入服务写入输入寄存器另有一个服务周期，功能和周期检查可参考随附的 `Main.utb`。项目需要通过 `PIPELINE` 声明待处理计算块；支持带 valid 和无 valid 的块。
 
-**选择候选粒度。** 两个入口共用候选配置，支持以下三种用法：
+**选择候选粒度。** `--candidate-profile` 给出乘法分块与加减法分段的候选位宽。常用配置如下。
 
-| 用法 | 乘法分块候选／bit | 加减法分段候选／bit | 与 Python 入口的对应关系 |
-| --- | --- | --- | --- |
-| 省略 `--candidate-profile`，或指定 `generic` | `0,4,8,16` | `0,32,64,128` | 与 `--source-request` 的默认通用配置一致 |
-| `--candidate-profile mac32` | `0,4,8,16` | `0` | 与 `--workload mac32` 的默认配置一致 |
-| `--candidate-profile add512` | `0` | `0,32,64,128` | 与 `--workload add512` 的默认配置一致 |
-| `--candidate-profile mul128` | `0,8,16,32,64` | `0` | 与 `--workload mul128` 的默认配置一致 |
+| 用法 | 乘法分块候选／bit | 加减法分段候选／bit |
+| --- | --- | --- |
+| 省略 `--candidate-profile`，或指定 `generic` | `0,4,8,16` | `0,32,64,128` |
+| `--candidate-profile mac32` | `0,4,8,16` | `0` |
+| `--candidate-profile add512` | `0` | `0,32,64,128` |
+| `--candidate-profile mul128` | `0,8,16,32,64` | `0` |
 
 还可选择 `dot16`、`horner64`、`barrett64`、`karatsuba256`、`montgomery256`、`ntt8x64`；这些配置的粒度来自 `vullib/models/autopipe/workloads.json`。profile 只提供候选粒度，输入计算始终来自 `-t` 或 `-m` 指定的 VUL 项目。工具不会根据输入目录名自动推断 profile。
 
@@ -295,6 +296,8 @@ PIPELINE(mac, MAC_LATENCY,
 
 Add512 可将测试文件换成 `example/autopipe/add512/Main.utb`，并使用 `--candidate-profile add512`。其流水级数由该目录 `header.uh` 中的 `ADD_LATENCY` 设置，随附值为 4。
 
+**带事务约束的流水线。** 在 `PIPELINE` 函数体中，用 `AT_STAGE` 指定 `REQUEST` 所在级及其时间预留，用 `AFTER_CYCLES(0, …)` 在同拍消费前一次响应。六级 `transaction64` 示例将 64 × 64 乘法、加减法和三个请求写在同一模块里。用 `vulsimgen -m` 生成 C++ 仿真，用 `vulrtlgen -m --auto-pipeline` 生成按剩余级内预算拆分算术的 RTL。两条命令共用同一份逐拍测试台。[事务语法](doc/userguide/3-module.md#固定级事务) · [完整生成命令与预算报告](doc/userguide/10-autopipe.md#带事务约束的流水线)
+
 **查看 RTL 和预测报告。** 使用 `-t` 时，主 RTL 文件通常为输出目录下的 `top.sv`；使用 `-m` 时通常为 `sim/top.sv`，以终端打印的顶层路径为准。每个 `PIPELINE` 块都有独立的 `*.pipeline_*.cpp.autopipe/` 报告目录；例如上面的 MAC32 仿真命令会生成 `build/mac32-autopipe-test/sim/top.logic.cpp.pipeline_mac.cpp.autopipe/`：
 
 | 文件（相对于每个块的 `.autopipe/` 目录） | 内容 |
@@ -306,8 +309,7 @@ Add512 可将测试文件换成 `example/autopipe/add512/Main.utb`，并使用 `
 | `search.log` | 首次工具编译、候选准备、计价进度及错误信息 |
 
 ```bash
-python3 -m json.tool \
-  build/mac32-autopipe-test/sim/top.logic.cpp.pipeline_mac.cpp.autopipe/result.json
+cat build/mac32-autopipe-test/sim/top.logic.cpp.pipeline_mac.cpp.autopipe/result.json
 ```
 
 报告的预测范围是对应 `PIPELINE` 计算块及其边界寄存器，其他 VUL 逻辑的面积和时序需另行统计。`selection_status=target_met` 表示模型预测满足请求；`target_unmet` 表示本次有限候选中仍有预测违约，工具仍会输出按冻结规则选中的候选及剩余违约。物理 setup、hold 和面积应以实际后端报告为准。
@@ -329,9 +331,7 @@ python3 -m json.tool \
 
 超时或生成失败时可查看对应块的 `search.log`；搜索已经启动的情况下，还可查看 `search/failure.json` 和保留的候选文件。提高时限或调整粒度后，使用新的输出目录重新生成。自动模式通过原生 RTLzz 生成候选，不能与 `--circt` 或 `--arithmetic-request` 同时使用。
 
-Python 独立入口 `python3 -m tools.autopipe generate` 使用相同的候选配置和模型选择实现；相同计算源、L、请求周期、目标工艺及粒度配置下，两入口的候选选择一致。对照时应使用 VUL 提取的同一份计算源请求，因为独立示例的封装、复位或接口差异也会影响结果。
-
-当前模型的拟合方法、编译与预算机制、注意事项见[维护文档](doc/mission/README.md)。后续扩展与优化从当前冻结模型开始，已有预测回归作为基线保留。
+六级事务示例使用同一份 VUL 测试台检查 C++ 仿真与所选 RTL 的逐拍行为。[运行示例](doc/userguide/10-autopipe.md#带事务约束的流水线) · [模型资源说明](vullib/models/autopipe/README.md)
 
 
 ## 开发文档：

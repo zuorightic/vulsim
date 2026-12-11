@@ -1,0 +1,22 @@
+STRUCT(Operands) {
+    uint64_t lhs;
+    uint64_t rhs;
+};
+
+STRUCT(PipelineState) {
+    bool valid;
+    uint64_t value;
+};
+
+STRUCT(Call) {
+    uint32_t count;
+    uint64_t arg;
+    uint64_t resp;
+};
+
+STRUCT(Observation) {
+    PipelineState output;
+    Call seed;
+    Call mix;
+    Call fold;
+};

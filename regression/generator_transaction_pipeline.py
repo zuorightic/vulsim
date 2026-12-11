@@ -7,7 +7,6 @@ import os
 import re
 import shutil
 import subprocess
-import sys
 import tempfile
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -266,23 +265,9 @@ with tempfile.TemporaryDirectory(prefix='vul-transaction-pipeline-') as tmp:
     split_report = transaction_report(split)
     selected = json.loads(Path(split_report['selection']).read_text())['selected_candidate']
     assert selected['grammar'] == [8, 0]
-    assert split_report['fixed_port_stages'] == transaction_report(first_asap7)['fixed_port_stages']
-    print('PASS AutoPipe: backend and service exchange, including a forced split core', flush=True)
-
-    # The original VUL request can also drive the independent Python CLI.
     first_report = transaction_report(first_asap7)
-    selected_by_vul = Path(first_report['selection'])
-    direct = base / 'autopipe-python'
-    run([sys.executable, '-B', '-m', 'tools.autopipe', 'generate', '--source-request',
-         selected_by_vul.parents[1] / 'source-request.json', '--platform', 'asap7',
-         '--period-ps', '1000', '--latency', '3', '--method', 'D',
-         '--mul-block-widths', '0,8', '--add-limb-widths', '0', '--out', direct])
-    integrated = json.loads(selected_by_vul.read_text())
-    standalone = json.loads((direct / 'selection.json').read_text())
-    assert standalone['prediction'] == integrated['prediction']
-    assert standalone['selected_candidate']['placement'] == integrated['selected_candidate']['placement']
-    assert standalone['rtl_sha256'] == integrated['rtl_sha256']
-    print('PASS AutoPipe: VUL and Python source-request parity', flush=True)
+    assert split_report['fixed_port_stages'] == first_report['fixed_port_stages']
+    print('PASS AutoPipe: backend and service exchange, including a forced split core', flush=True)
 
     top.write_text(top_source.replace('output = a + 10u;', 'output = a + (input << 23) + 10u;'))
     main.write_text(original_main.replace('26u;', '41943066u;').replace(
@@ -538,7 +523,8 @@ HELPER() {
     }''')
     relative_helper = absolute.replace('AT_STAGE(3, 0.2, req2(value));', 'AFTER_CYCLES(2, 0.2, req2(value));')
     for scenario, source in [('nested-helper', nested), ('absolute-helper', absolute),
-                             ('relative-helper', relative_helper), ('counted-loop', loop)]:
+                             ('relative-helper', relative_helper), ('counted-loop', loop),
+                             ('loop-arithmetic', (REFERENCE / 'LoopArithmetic.vul').read_text())]:
         coroutine.write_text(source)
         for name, tool, flags in [*BACKENDS, ('auto', 'vulrtlgen', handshake_auto)]:
             output = base / f'{scenario}-{name}'
