@@ -1,5 +1,6 @@
 #include "detail.hpp"
 #include "cppparse.hpp"
+#include "debugmap.hpp"
 
 #include <sstream>
 
@@ -128,4 +129,44 @@ vector<string> rewritePipelineRequests(const VulStaticPipeline& pipe,
     std::istringstream body(text);
     for (string line; std::getline(body, line);) lines.push_back(line + "\n");
     return lines;
+}
+
+// Timing analysis needs the expanded control flow. Emit each specialized body in
+// its own function afterwards so free names cannot capture a caller's locals.
+void emitPipelineSubtasks(const VulStaticPipeline& pipe, vector<string>& body,
+                          vector<string>& definitions, VulDebugLocs& debug, const string& owner_type) {
+    const bool simulation = !owner_type.empty();
+    const bool coroutine = simulation && (!pipe.requests.empty() || pipe.flow);
+    for (auto line : pipe.subtask_returns) {
+        auto& code = body.at(line);
+        code.replace(0, code.find(" = ") + 3, coroutine ? "co_return " : "return ");
+    }
+    // Children precede parents. Keep argument temporaries in the caller, including
+    // any lifetime-extended objects passed by reference to a suspended child.
+    for (const auto& task : pipe.subtasks) {
+        string signature = coroutine ? "vulstorage::PipelineSubtask<" + task.type + ">" : task.type;
+        if (!simulation) signature = "static " + signature;
+        signature += " " + task.name + "(";
+        string call = task.value.empty() ? "" : task.value + " = ";
+        if (coroutine) call += "co_await ";
+        call += task.name + "(";
+        if (coroutine) {
+            signature += owner_type + "* __vul_owner, uint64_t __vul_start";
+            call += "__vul_owner, __vul_start";
+        }
+        for (size_t i = 0; i < task.parameters.size(); ++i) {
+            if (coroutine || i) { signature += ", "; call += ", "; }
+            signature += task.parameters[i];
+            call += task.arguments[i];
+        }
+        const auto& loc = pipe.codelines_debug.at(task.closing_line);
+        vulDebugAppendLine(definitions, debug, signature + ") {\n", loc);
+        for (size_t i = task.body_line; i < task.closing_line; ++i) {
+            vulDebugAppendLine(definitions, debug, body.at(i), pipe.codelines_debug.at(i));
+            body[i] = "\n";
+        }
+        if (coroutine && task.value.empty()) vulDebugAppendLine(definitions, debug, "co_return;\n", loc);
+        vulDebugAppendLine(definitions, debug, "}\n", loc);
+        body.at(task.closing_line) = call + "); }\n";
+    }
 }

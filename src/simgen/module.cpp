@@ -27,7 +27,7 @@ namespace detail {
 namespace {
 
 vector<string> coroutineBody(const VulStaticPipeline& pipe) {
-    auto body = rewritePipelineRequests(pipe, [](const auto& request) {
+    return rewritePipelineRequests(pipe, [](const auto& request) {
         const auto& location = request.location;
         std::ostringstream call;
         if (request.sample) call << "/* SAMPLE_AT(" << request.stage << ") */ ";
@@ -53,21 +53,6 @@ vector<string> coroutineBody(const VulStaticPipeline& pipe) {
         call << (request.same_cycle ? ";" : "; }};");
         return call.str();
     }, true);
-    for (const auto& task : pipe.subtasks) {
-        for (size_t line = task.declaration_line; line < task.opening_line; ++line)
-            body.at(line) = "\n";
-        // The closure belongs to the parent frame and stays alive until the child finishes.
-        body.at(task.opening_line) = "auto " + task.name + " = [&]() -> vulstorage::PipelineSubtask<" +
-            task.type + "> {\n";
-        const string assignment = task.value.empty() ? "" : task.type + " " + task.value + " = ";
-        body.at(task.closing_line) = (task.value.empty() ? "co_return; }; " : "}; ") +
-            assignment + "co_await " + task.name + "();\n";
-    }
-    for (const auto line : pipe.subtask_returns) {
-        auto& code = body.at(line);
-        code.replace(0, code.find(" = ") + 3, "co_return ");
-    }
-    return body;
 }
 
 void emitTransactionPipeline(ModuleGenContext& ctx, const VulStaticPipeline& pipe) {
@@ -107,11 +92,13 @@ void emitTransactionPipeline(ModuleGenContext& ctx, const VulStaticPipeline& pip
     decl.push_back("struct " + output + " {\n" + output_members + "};\n");
     decl.push_back("struct " + scope + " {\n");
     vulDebugAppendLines(decl, ctx.decl_private_field_debug, ctx.mod.helper_codes, ctx.mod.helper_codes_debug);
+    auto computation = coroutineBody(pipe);
+    emitPipelineSubtasks(pipe, computation, decl, ctx.decl_private_field_debug, ctx.mod_class_name);
     decl.push_back("vulstorage::PipelineTask compute(" + ctx.mod_class_name +
                    "* __vul_owner, uint64_t __vul_start, " + output + "& __vul_result" +
                    capture_parameters + ") {\n");
     decl.push_back(output_locals);
-    vulDebugAppendLines(decl, ctx.decl_private_field_debug, coroutineBody(pipe), pipe.codelines_debug);
+    vulDebugAppendLines(decl, ctx.decl_private_field_debug, computation, pipe.codelines_debug);
     decl.push_back("co_return;\n}\n};\n");
     std::ostringstream queue_decl;
     queue_decl << (pipe.flow ? "vulstorage::PipelineFlowQueue<" : "vulstorage::PipelineTaskQueue<")
@@ -210,8 +197,11 @@ void emitTicksAndHelpers(ModuleGenContext &ctx) {
                 if (reg.role == VulRegisterRole::InputValid) iv = name;
             } else { arguments += prefix + "_result_" + name; outputs.push_back(&reg); }
         }
+        // A timed helper can become pure after folding a constexpr branch.
+        auto computation = pipe.codelines;
+        emitPipelineSubtasks(pipe, computation, decl_private_field, decl_private_field_debug, mod_class_name);
         decl_private_field.push_back(signature + ") {\n");
-        vulDebugAppendLines(decl_private_field, decl_private_field_debug, pipe.codelines, pipe.codelines_debug);
+        vulDebugAppendLines(decl_private_field, decl_private_field_debug, computation, pipe.codelines_debug);
         decl_private_field.push_back("}\n};\n");
         for (const auto *reg : outputs) {
             const string name = reg->name;

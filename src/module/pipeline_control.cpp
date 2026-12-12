@@ -352,12 +352,10 @@ private:
             throw VulException("Timed HELPER '" + callee->name + "' must return a value or void");
         const string name = "__vul_pipeline_call_" + std::to_string(serial++);
         const string value = callee->type == "void" ? "" : name + "_result";
-        const size_t declaration_line = result.lines.size();
         if (!value.empty()) result.append(callee->type + " " + value + ";", location);
-        const size_t opening_line = result.lines.size();
         result.append("{", location);
         static const std::regex parameter(R"((.+?)\b([A-Za-z_]\w*)\s*)");
-        vector<string> bindings;
+        vector<string> arguments;
         for (size_t index = 0; index < call.args.size(); ++index) {
             std::smatch declaration;
             if (!std::regex_match(callee->parameters[index], declaration, parameter) ||
@@ -366,14 +364,15 @@ private:
             const auto type = stringop::trim(declaration[1].str());
             const auto temporary = name + "_arg_" + std::to_string(index);
             result.append(type + " " + temporary + " = (" + call.args[index] + ");", location);
-            bindings.push_back(callee->parameters[index] + " = " + temporary + ";");
+            arguments.push_back(temporary);
         }
-        for (const auto& binding : bindings) result.append(binding, location);
+        const size_t body_line = result.lines.size();
         stack.push_back(callee->name);
         if (!emit(helpers, callee->body, callee->end - 1, module_config, result, &value, true) && !value.empty())
             throw VulException("Timed HELPER '" + callee->name + "' must return a value on every path");
         stack.pop_back();
-        result.subtasks.push_back({declaration_line, opening_line, result.lines.size(), name, callee->type, value});
+        result.subtasks.push_back({body_line, result.lines.size(), name, callee->type, value,
+                                   callee->parameters, std::move(arguments)});
         result.append("}", location);
         if (!prefix.empty()) {
             if (returning) result.subtask_returns.push_back(result.lines.size());

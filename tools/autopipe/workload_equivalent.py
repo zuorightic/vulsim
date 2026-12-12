@@ -121,9 +121,9 @@ def timing_problem(graph,view,state,owners,baseline,bundle):
     dynamic={i for i,p in prices.items() if p['kind'] in ('operator','G') and p['delay_ps']+p['area_um2']>0}
     dynamic.difference_update(owners.get('fixed_period_owners', ()))
     regions={g['root']:g for g in owners['G_regions']};children={}
-    for i,n in enumerate(graph.nodes):
-        sources=({s for term in regions[i]['terms'] for s,_,_ in term} if i in regions else
-                 {a['node'] for a in n['operands'] if a['node'] is not None})
+    services = owners.get('service_dependencies', {})
+    for i in range(len(graph.nodes)):
+        sources = diagnostic.timing_sources(graph, i, regions, services)
         children[i]=[(j,bundle['inter_owner_wire_ps'] if j in prices and i in prices else 0.)
                      for j in sorted(sources) if placement[i]==placement[j]]
     fixed={i:p['delay_ps'] for i,p in prices.items() if i not in dynamic}

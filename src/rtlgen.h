@@ -32,6 +32,10 @@ inline string LogicSubModuleName(const ModuleName &module_name) {
 }
 
 struct PipelineRTLUnit {
+    struct TransactionPorts {
+        string valid;
+        vector<string> arguments, responses;
+    };
     string name, top_function;
     string input_valid_name, output_valid_name;
     int latency = 1;
@@ -40,6 +44,7 @@ struct PipelineRTLUnit {
     string reset_top;
     std::map<string, pair<int, int>> output_shapes;
     std::map<string, int> fixed_port_stages;
+    std::map<string, TransactionPorts> transaction_ports;
     vector<VulStaticPipelineRequest> requests;
     VulDebugLocs debug;
     vector<pair<string, string>> bindings;

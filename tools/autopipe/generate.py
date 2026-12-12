@@ -19,7 +19,7 @@ from .workload_equivalent import score_key
 from .workload_platform_entry import rebind_owners
 from .workload_v10_replay import retarget
 from .candidate_grammar import resolve
-from .transaction_budget import stage_reservations
+from .transaction_budget import service_dependencies, stage_reservations
 
 
 class IneligibleMulTemplate(ValueError):
@@ -132,9 +132,11 @@ class Generation:
                 region['query'].update(target_platform=self.args.platform, profile_sha256=owners['profile_sha256'])
         if self.fixed_port_stages:
             state['fixed_port_stages'] = self.fixed_port_stages
+        graph = Graph(read(row['graph']))
         if self.transactions:
             owners['transaction_reserve_ps'] = self.transaction_reserve_ps
-        return Graph(read(row['graph'])), dict(placement=row['placement']), state, owners
+            owners['service_dependencies'] = service_dependencies(graph.ports, self.transactions, row['placement'])
+        return graph, dict(placement=row['placement']), state, owners
 
     def pool(self):
         seeds = []

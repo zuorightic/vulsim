@@ -75,13 +75,15 @@ void emitPipelineRequests(RTLGenContext& ctx, PipelineRTLUnit& unit,
         ctx.rtl_decl.push_back("wire " + raw_valid_wire + ";\n");
         ctx.rtl_logic.push_back("assign " + valid_wire + " = rstn && " + live_wire +
                                 " && " + raw_valid_wire + ";\n");
-        const string valid = add_port(raw_valid_wire, "bool", false);
-        initializers.push_back(valid + " = false;\n");
-        vector<string> body{valid + " = true;\n"};
+        auto& timing = unit.transaction_ports[call.port];
+        timing.valid = add_port(raw_valid_wire, "bool", false);
+        initializers.push_back(timing.valid + " = false;\n");
+        vector<string> body{timing.valid + " = true;\n"};
         for (const auto& argument : request.args) {
             const auto arg = procArg(argument, ctx.local_bundlelib);
             const string port = add_port(reqservArgPort(call.port, arg.name),
                                         "Int<" + std::to_string(arg.width) + ">", false);
+            timing.arguments.push_back(port);
             initializers.push_back(port + " = 0;\n");
             body.push_back(port + " = 0;\n");
             for (const auto& field : arg.flat_fields) {
@@ -91,11 +93,13 @@ void emitPipelineRequests(RTLGenContext& ctx, PipelineRTLUnit& unit,
             }
         }
         const string ready = request.has_handshake ? add_port(reqservRdyPort(call.port), "bool", true) : "";
+        if (request.has_handshake) timing.responses.push_back(ready);
         if (request.has_handshake && !request.rets.empty()) body.push_back("if (" + ready + ") {\n");
         for (const auto& response : request.rets) {
             const auto ret = procArg(response, ctx.local_bundlelib);
             const string port = add_port(reqservArgPort(call.port, ret.name),
                                         "Int<" + std::to_string(ret.width) + ">", true);
+            timing.responses.push_back(port);
             for (const auto& field : ret.flat_fields) {
                 const string value = reqservFieldValueExpr(ret.name, ret.name, field.name);
                 body.push_back(value + " = " + typedExtractExpr(field, port) + ";\n");
@@ -421,8 +425,7 @@ RTLGenResult genModuleRTL(
             unit.bindings.emplace_back(unit.output_valid_name, valid_wire);
         }
         emitPipelineRequests(ctx, unit, pipe, request_initializers);
-        source.push_back(signature + ") {\n");
-        const auto computation = pipe.requests.empty() ? pipe.codelines :
+        auto computation = pipe.requests.empty() ? pipe.codelines :
             rewritePipelineRequests(pipe, [](const auto& call) {
                 if (call.sample) return pipelineSamplePort(call) + "_read();";
                 string code = "__vul_request_" + call.port + "(";
@@ -432,12 +435,26 @@ RTLGenResult genModuleRTL(
                 }
                 return code + ");";
             });
+        if (!pipe.subtasks.empty()) {
+            // Keep the same lexical scope and integral CONFIG type as simgen.
+            // Header macros would also substitute a caller's local declarations.
+            source.push_back("struct __vul_pipeline_scope {\n");
+            for (const auto& [name, value] : local_configlib) {
+                source.push_back("#undef " + name + "\n");
+                source.push_back("static constexpr int64_t " + name + " = " + std::to_string(value) + ";\n");
+            }
+            emitPipelineSubtasks(pipe, computation, source, unit.debug);
+            signature = "static " + signature;
+        }
+        source.push_back(signature + ") {\n");
         vulDebugAppendLines(source, unit.debug, computation, pipe.codelines_debug);
         source.push_back("}\n");
+        if (!pipe.subtasks.empty()) source.push_back("};\n");
         source.push_back("void " + unit.top_function + "() {\n");
         source.insert(source.end(), request_initializers.begin(), request_initializers.end());
         source.insert(source.end(), body.begin(), body.end());
-        source.push_back("__vul_compute(" + arguments + ");\n");
+        const string scope = pipe.subtasks.empty() ? "" : "__vul_pipeline_scope::";
+        source.push_back(scope + "__vul_compute(" + arguments + ");\n");
         source.insert(source.end(), pack.begin(), pack.end());
         source.push_back("}\n");
         unit.reset_source.push_back("void " + unit.reset_top + "() {\n");

@@ -126,8 +126,8 @@ def select(request_file):
         if key in request:
             result[key] = request[key]
     if request.get('transactions'):
-        result['prediction_scope'] = ('PIPELINE kernel and boundary registers; '
-                                      'service valid/ARG/RESP paths represented by declared time reserves')
+        result['prediction_scope'] = ('PIPELINE kernel and boundary registers with same-stage '
+                                      'valid/ARG to RESP/ready dependencies and declared service reserves')
     write(output / 'result.json', result)
     if request.get('release', False):
         for path in output.rglob('*.cpp'):

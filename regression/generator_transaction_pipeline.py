@@ -340,6 +340,64 @@ with tempfile.TemporaryDirectory(prefix='vul-transaction-pipeline-') as tmp:
         generate('vulrtlgen', case, base / f'budget-error-{ratio}', error, plain_auto)
     print('PASS AutoPipe: serial sum, exclusive path maximum and two budget diagnostics', flush=True)
 
+    # Thirteen decisions exceed the old truth-table cutoff. Exactly one
+    # occurrence of the same physical request executes, even in the last arm.
+    arms = ' else '.join(
+        (f'if (input_value == {i}u) ' if i < 13 else '') +
+        'AT_STAGE(1, 0.1, req1(input_value, a));' for i in range(14))
+    coroutine.write_text(annotated.replace(first, arms))
+    output = base / 'many-exclusive'
+    generate('vulrtlgen', case, output, flags=plain_auto)
+    assert transaction_report(output)['prediction']['stages'][0]['internal_budget_ps'] == 900
+    assert trace(run([output / 'run.sh'])) == trace(reference_log)
+    print('PASS AutoPipe: 14 mutually exclusive calls reserve one service', flush=True)
+
+    # A single cycle spans both multipliers and a combinational service.
+    # The same dependency must constrain allocation and final pricing.
+    timing = base / 'timing'
+    timing.mkdir()
+    (timing / 'header.uh').write_text('')
+    (timing / 'Top.vul').write_text('''
+SERVICE(push, ARG(uint64_t) x, ARG(uint64_t) y);
+QUERY(result, uint64_t);
+CHILD_INSTANCE(Chain, pipe);
+USE_CHILD_SERVICE(pipe, push, push_pipe, ARG(uint64_t) x, ARG(uint64_t) y);
+USE_CHILD_QUERY(pipe, result, read_pipe, uint64_t);
+CONNECT_CR_S(pipe, seed, respond);
+SERVICE(respond, ARG(uint64_t) word, RESP(uint64_t) key) { key = word ^ 0xa531b4cb2e076d19ull; }
+SERVICE(push, ARG(uint64_t) x, ARG(uint64_t) y) { push_pipe(x,y); }
+QUERY(result, uint64_t) { return read_pipe(); }
+''')
+    (timing / 'Chain.vul').write_text('''
+SERVICE(push, ARG(uint64_t) x, ARG(uint64_t) y);
+QUERY(result, uint64_t);
+REQUEST(seed, ARG(uint64_t) word, RESP(uint64_t) key);
+PIPELINE(staged, 1, IREG(lhs, uint64_t), IREG(rhs, uint64_t), OREG(out, uint64_t)) {
+    uint64_t key = 0;
+    AT_STAGE(1, 0.1, seed(lhs * rhs, key));
+    out = key * lhs;
+}
+SERVICE(push, ARG(uint64_t) x, ARG(uint64_t) y) { lhs.setnext(x); rhs.setnext(y); }
+QUERY(result, uint64_t) { return out.get(); }
+''')
+    output = base / 'series'
+    run([ROOT / 'build/vulrtlgen', '-t', timing / 'Top.vul', '-o', output,
+         '--auto-pipeline', '--target-backend', 'asap7', '--target-period-ps', '1800',
+         '--mul-block-widths', '0', '--add-limb-widths', '0'])
+    report = transaction_report(output)
+    assert report['selection_status'] == 'target_unmet'
+    stage, = report['prediction']['stages']
+    assert stage['internal_budget_ps'] == 1620
+    multipliers = [o for o in report['prediction']['owners'] if o['kind'] == 'operator']
+    assert len(multipliers) == 2
+    assert abs(stage['comb_delay_ps'] - sum(o['delay_ps'] for o in multipliers)) < 1e-6
+    search = Path(report['selection']).parent
+    score, = (search / 'scores').glob('*.json.gz')
+    allocation = json.loads(gzip.decompress(score.read_bytes()))['initial_allocation']
+    deadline = max(e['deadline_ps'] for e in allocation['check']['endpoints'])
+    assert abs(sum(allocation['budgets_ps'].values()) - deadline) < 1e-5
+    print('PASS AutoPipe: same-cycle ARG to RESP connects both multiplication delays and budgets', flush=True)
+
     # Rejecting req1 leaves its response variable intact and enables req2 three cycles after launch.
     handshaken = annotated.replace('REQUEST(req1,', 'REQUEST(req1, handshake=1,').replace(
         'uint32_t a = 0;', 'uint32_t a = input_value + 40u;\n    bool accepted = false;').replace(
@@ -380,6 +438,7 @@ with tempfile.TemporaryDirectory(prefix='vul-transaction-pipeline-') as tmp:
         if name == 'auto':
             report = transaction_report(output)
             assert report['fixed_port_stages']['__vul_transaction_req1__rdy__'] == 0
+            assert '__vul_transaction_req1__rdy__' in report['transactions'][0]['response_ports']
             assert [stage['internal_budget_ps'] for stage in report['prediction']['stages']] == [800, 1000, 800]
     print('PASS handshake: same-cycle ready and response, rejection branch and fixed latency', flush=True)
 
@@ -522,9 +581,26 @@ HELPER() {
         }
     }''')
     relative_helper = absolute.replace('AT_STAGE(3, 0.2, req2(value));', 'AFTER_CYCLES(2, 0.2, req2(value));')
+    shadow = 'CONFIG(BIAS, 10);\n' + nested.replace('return response + 10u;',
+        'return response + uint32_t(Int<32>(BIAS).at<31, 0>());').replace(
+        'const uint32_t b = compute_value(input_value);',
+        'uint32_t BIAS = 20u;\n    const uint32_t b = compute_value(input_value + BIAS - 20u);')
+    # Folding away the only timed operation must leave a plain helper and
+    # preserve the reference's computed reset value (5 * 3 + 1 + 10).
+    folded = '''
+CONFIG(BIAS, 10);
+HELPER() {
+    uint32_t add_bias(uint32_t value) {
+        if constexpr (0) SAMPLE_AT(1, calls1, value);
+        return value + BIAS;
+    }
+}
+''' + top_source.replace('output = a + 10u;', 'uint32_t BIAS = 20u;\n    output = add_bias(a);')
     for scenario, source in [('nested-helper', nested), ('absolute-helper', absolute),
+                             ('shadowed-config', shadow),
                              ('relative-helper', relative_helper), ('counted-loop', loop),
                              ('loop-arithmetic', (REFERENCE / 'LoopArithmetic.vul').read_text())]:
+        top.write_text(folded if scenario == 'shadowed-config' else top_source)
         coroutine.write_text(source)
         for name, tool, flags in [*BACKENDS, ('auto', 'vulrtlgen', handshake_auto)]:
             output = base / f'{scenario}-{name}'

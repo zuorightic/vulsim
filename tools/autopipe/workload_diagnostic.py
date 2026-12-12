@@ -289,6 +289,15 @@ def state_price(bundle,projection,comb_area,*,direct_areas=None):
                 reserve_ps=reserve,extrapolation=True,qualified=False,projection=projection)
 
 
+def timing_sources(graph, i, regions, services):
+    """Use the same data dependencies in joint budgeting and final scoring."""
+    if i in services:
+        return services[i]
+    if i in regions:
+        return {s for term in regions[i]['terms'] for s, _, _ in term}
+    return {a['node'] for a in graph.nodes[i]['operands'] if a['node'] is not None}
+
+
 def evaluate(graph,view,state,owners,prices,*,static_cal=False,owner_queries=None):
     bundle=prices.bundle;L=state['internal_stages']+1;placement=view['placement'];target=owners['target_ps']
     if owners['graph_sha256'] != state['graph_sha256'] or owners['layout_sha256'] != state['layout_sha256']:
@@ -354,12 +363,12 @@ def evaluate(graph,view,state,owners,prices,*,static_cal=False,owner_queries=Non
             weight=static_node(graph,graph.nodes[i]);d=weight*bridge['operator_delay_ps'];a=weight*bridge['comb_area_um2']
         delay[i]=d;area[i]=a;records.append(dict(node=i,kind='functional',delay_ps=d,area_um2=a,source='exact local Boolean DAG/legal library cover',qualified=False))
     active=set();arrivals={}
+    services = owners.get('service_dependencies', {})
     def arrival(i):
         if i in arrivals:return arrivals[i]
         if i in active:raise ValueError('cycle in owned timing DAG')
         active.add(i)
-        if i in regions:children={s for term in regions[i]['terms'] for s,bit,col in term}
-        else:children={a['node'] for a in graph.nodes[i]['operands'] if a['node'] is not None}
+        children = timing_sources(graph, i, regions, services)
         value=max((arrival(n)+(bundle['inter_owner_wire_ps'] if n in delay and i in delay else 0.)
                    for n in children if placement[n]==placement[i]),default=0.)+delay.get(i,0.)
         arrivals[i]=value;active.remove(i);return value

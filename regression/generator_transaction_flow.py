@@ -350,8 +350,8 @@ with tempfile.TemporaryDirectory(prefix="vul-pipeline-flow-") as tmp:
     output = base / "sim"
     run([ROOT / "build/vulsimgen", "-m", main, "-o", output])
     generated = "\n".join(path.read_text() for path in output.rglob("*.hpp"))
-    assert "-> vulstorage::PipelineSubtask<void>" in generated
-    assert "-> vulstorage::PipelineSubtask<uint32_t>" in generated
+    assert "vulstorage::PipelineSubtask<void> __vul_pipeline_call_" in generated
+    assert "vulstorage::PipelineSubtask<uint32_t> __vul_pipeline_call_" in generated
     assert "FLOW PASS" in run([output / "run.sh"])
     verbose = run([output / "Main"], env={**os.environ, "VUL_PIPELINE_TASK_TRACE": "1"})
     assert sum("pipe.flow cancel " in line for line in verbose.splitlines()) == 2, verbose

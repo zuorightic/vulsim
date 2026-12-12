@@ -158,12 +158,12 @@ struct VulStaticPipelineRequest : VulPipelineRequestSite {
 };
 
 struct VulPipelineSubtask {
-    size_t declaration_line;
-    size_t opening_line;
+    size_t body_line;
     size_t closing_line;
     string name;
     string type;
     string value;
+    vector<string> parameters, arguments;
 };
 
 struct VulPipelineFlow {
@@ -201,6 +201,8 @@ struct VulStaticPipeline {
 
 vector<string> rewritePipelineRequests(const VulStaticPipeline& pipe,
     const std::function<string(const VulStaticPipelineRequest&)>& replace, bool coroutine = false);
+void emitPipelineSubtasks(const VulStaticPipeline& pipe, vector<string>& body,
+    vector<string>& definitions, VulDebugLocs& debug, const string& owner_type = {});
 string describePipelineRequest(const VulStaticPipeline& pipe, const VulStaticPipelineRequest& request);
 string pipelineSamplePort(const VulStaticPipelineRequest& sample);
 bool mutuallyExclusivePipelineRequests(const VulStaticPipelineRequest& first,
