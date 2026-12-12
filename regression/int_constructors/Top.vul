@@ -1,0 +1,27 @@
+INTERFACE() {
+    SERVICE(push, ARG(Int<9>) data, ARG(bool) enabled);
+    QUERY(selected, Int<5>);
+    QUERY(extended, Int<39>);
+}
+
+HELPER() {
+    Int<39> widen(Int<9> x) {
+        return Int<39>(x.sint());
+    }
+}
+
+PIPELINE(convert, 1, IREG(bits, Int<9>), IREG(enable, bool),
+         OREG(index_out, Int<5>), OREG(wide_out, Int<39>)) {
+    const Int<5> index_in = bits.at<4, 0>();
+    const Int<5> selected_index = enable ? index_in : Int<5>(0);
+    index_out = selected_index;
+    wide_out = widen(bits);
+}
+
+SERVICE(push, ARG(Int<9>) data, ARG(bool) enabled) {
+    bits.setnext(data);
+    enable.setnext(enabled);
+}
+
+QUERY(selected, Int<5>) { return index_out.get(); }
+QUERY(extended, Int<39>) { return wide_out.get(); }

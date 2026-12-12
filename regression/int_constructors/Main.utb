@@ -1,0 +1,32 @@
+#include <cstdint>
+#include <cstdio>
+#include <cstdlib>
+
+TOP("Top.vul");
+PROJECT(".");
+REQUEST(push, ARG(Int<9>) data, ARG(bool) enabled);
+QUERY(selected, Int<5>);
+QUERY(extended, Int<39>);
+
+SIMULATION() {
+    sim_reset();
+    for (unsigned i = 0; i < 512; ++i) {
+        // Bit 5 exercises both branches for every 5-bit index.
+        const bool enabled = (i & 32u) != 0;
+        push(Int<9>(i), enabled);
+        sim_nextcycle();
+        sim_nextcycle();
+
+        const unsigned index = enabled ? (i & 31u) : 0u;
+        const uint64_t wide = i < 256 ? i : (1ULL << 39) - 512 + i;
+        const auto got_index = selected().to<unsigned>();
+        const auto got_wide = extended().to<uint64_t>();
+        if (got_index != index || got_wide != wide) {
+            std::printf("input=%u index=%u expected=%u wide=%llx expected=%llx\n",
+                        i, got_index, index, static_cast<unsigned long long>(got_wide),
+                        static_cast<unsigned long long>(wide));
+            std::exit(1);
+        }
+    }
+    std::printf("PASS Int constructors (512 inputs)\n");
+}
