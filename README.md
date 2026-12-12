@@ -80,10 +80,10 @@ clang-18 --version
 
 ### 测试环境依赖
 
-两种 RTL 测试均需要 Verilator、C++ 编译器和 make，Python 回归需要 Python 3。Ubuntu 可在前述构建依赖之外安装：
+两种 RTL 测试均需要 Verilator、C++ 编译器和 make。AutoPipe 回归使用 Python 3.10 或更新版本及 NumPy 进行模型选择，并用 Icarus Verilog 提供的 `iverilog` 和 `vvp` 验证选中的算术核心。Ubuntu 可在前述构建依赖之外安装：
 
 ```bash
-sudo apt install python3 verilator
+sudo apt install python3 python3-numpy verilator iverilog
 ```
 
 ### CIRCT 后端依赖
@@ -129,7 +129,7 @@ cmake ..
 make -j8
 ```
 
-或直接在项目目录下启动构建+测试脚本：
+也可以从仓库根目录运行 `regression.sh`。脚本会构建生成器，运行 `regression/` 顶层的 Python 回归，并对各子目录的 `Main.utb` 运行 C++ 和 RTL 仿真，最后汇总通过及失败的项数。
 
 ```bash
 # 默认：构建工具，运行完整回归

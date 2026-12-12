@@ -1,7 +1,8 @@
 #!/usr/bin/env python3
-"""AddCarry arithmetic and packed Verilator ports across word boundaries."""
+"""Check host integer division, AddCarry and packed ports across word boundaries."""
 from pathlib import Path
 import os
+import shlex
 import subprocess
 import tempfile
 
@@ -164,6 +165,12 @@ def run(args):
 
 with tempfile.TemporaryDirectory(prefix='vul-rtl-baseline-') as directory:
     case = Path(directory)
+    division = case / 'fixint-division'
+    compiler = shlex.split(os.environ.get('CXX', 'c++'))
+    run([*compiler, '-std=c++20', '-O2', '-UNDEBUG', '-I', ROOT / 'vullib',
+         ROOT / 'vullib/test/fixint_division.cpp', '-o', division])
+    print(run([division]).strip(), flush=True)
+
     for name, source in [('header.uh', HEADER), ('Top.vul', TOP), ('Main.utb', MAIN)]:
         (case/name).write_text(source)
     for backend, tool in BACKENDS:
